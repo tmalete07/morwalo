@@ -57,6 +57,19 @@ paths:
   /auth/admin/login/verify:
     $ref: './paths/auth.yaml#/admin-login-verify'
 
+  /catalogue/items:
+    $ref: './paths/quotes.yaml#/catalogue-items'
+  /catalogue/rules:
+    $ref: './paths/quotes.yaml#/catalogue-rules'
+  /places/autocomplete:
+    $ref: './paths/quotes.yaml#/places-autocomplete'
+  /quotes:
+    $ref: './paths/quotes.yaml#/quotes'
+  /quotes/{quoteId}:
+    $ref: './paths/quotes.yaml#/quote-by-id'
+  /promotions/validate:
+    $ref: './paths/quotes.yaml#/promotions-validate'
+
 components:
   securitySchemes:
     bearerAuth:

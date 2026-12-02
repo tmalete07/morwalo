@@ -1,0 +1,432 @@
+# Catalogue, quotes and promotions. Referenced from openapi.yaml as ./paths/quotes.yaml#/<key>
+
+catalogue-items:
+  get:
+    tags: [Catalogue]
+    summary: List the item catalogue with typical weights and sizes
+    operationId: listCatalogueItems
+    parameters:
+      - name: category
+        in: query
+        required: false
+        schema:
+          type: string
+          example: Appliances
+    responses:
+      '200':
+        description: Active catalogue items.
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/CatalogueItem'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+
+catalogue-rules:
+  get:
+    tags: [Catalogue]
+    summary: Prohibited and restricted item lists (BR-01 to BR-03)
+    operationId: getItemRules
+    security: []
+    responses:
+      '200':
+        description: Item rules the customer must accept at booking.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/ItemRules'
+      '429':
+        $ref: '../components/responses.yaml#/TooManyRequests'
+      '500':
+        $ref: '../components/responses.yaml#/InternalError'
+
+places-autocomplete:
+  get:
+    tags: [Catalogue]
+    summary: Address suggestions (calls Google Maps)
+    operationId: autocompletePlaces
+    parameters:
+      - name: q
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 3
+          example: 12 Main Reef
+    responses:
+      '200':
+        description: Up to 5 suggestions in the service area.
+        content:
+          application/json:
+            schema:
+              type: array
+              maxItems: 5
+              items:
+                type: object
+                required: [address, location]
+                properties:
+                  address:
+                    type: string
+                    example: 12 Main Reef Rd, Springs
+                  location:
+                    $ref: '../components/common.yaml#/GeoPoint'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '502':
+        description: Google Maps unavailable (MAPS_UNAVAILABLE).
+        content:
+          application/problem+json:
+            schema:
+              $ref: '../components/common.yaml#/Problem'
+
+quotes:
+  post:
+    tags: [Quotes]
+    summary: Price a delivery for every speed tier
+    description: |
+      Applies BR-06 to BR-14. Chargeable weight = max(actual, L x W x H / 5000), minimum 5 kg.
+      The quote is valid for 15 minutes.
+    operationId: createQuote
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/QuoteRequest'
+    responses:
+      '201':
+        description: Quote created.
+        headers:
+          Location:
+            description: URL of the new quote.
+            schema:
+              type: string
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/Quote'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '422':
+        $ref: '../components/responses.yaml#/UnprocessableContent'
+      '502':
+        description: Distance could not be calculated (MAPS_UNAVAILABLE).
+        content:
+          application/problem+json:
+            schema:
+              $ref: '../components/common.yaml#/Problem'
+
+quote-by-id:
+  get:
+    tags: [Quotes]
+    summary: Get a saved quote
+    operationId: getQuote
+    parameters:
+      - name: quoteId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    responses:
+      '200':
+        description: The quote.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/Quote'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+
+promotions-validate:
+  post:
+    tags: [Promotions]
+    summary: Check a promo code against a quote and return the best discount
+    description: |
+      Compares the promo code with any spend discount and applies the bigger one (BR-22).
+      Discounts apply to the delivery fee only, never to add-ons (BR-23).
+    operationId: validatePromoCode
+    parameters:
+      - $ref: '../components/parameters.yaml#/DeviceId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [quoteId, speedTier, code]
+            properties:
+              quoteId:
+                type: string
+                format: uuid
+              speedTier:
+                $ref: '../components/common.yaml#/SpeedTier'
+              code:
+                type: string
+                minLength: 3
+                maxLength: 20
+                example: FIRST50
+    responses:
+      '200':
+        description: Code is valid; the best discount is applied.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/PromoValidation'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+      '422':
+        $ref: '../components/responses.yaml#/UnprocessableContent'
+      '429':
+        $ref: '../components/responses.yaml#/TooManyRequests'
+
+components:
+  CatalogueItem:
+    type: object
+    required: [id, name, category, defaultWeightKg, lengthCm, widthCm, heightCm]
+    properties:
+      id:
+        type: string
+        format: uuid
+      name:
+        type: string
+        example: Single-door fridge
+      category:
+        type: string
+        example: Appliances
+      defaultWeightKg:
+        type: number
+        example: 90
+      lengthCm:
+        type: number
+        example: 60
+      widthCm:
+        type: number
+        example: 65
+      heightCm:
+        type: number
+        example: 110
+      isRestricted:
+        type: boolean
+        description: Carried with conditions (BR-02).
+      handlingNote:
+        type: string
+        example: Must be defrosted, empty and transported upright.
+
+  ItemRules:
+    type: object
+    required: [prohibited, restricted]
+    properties:
+      prohibited:
+        type: array
+        items:
+          type: string
+        example: [Living things, Gas cylinders, Firearms and ammunition]
+      restricted:
+        type: array
+        items:
+          type: object
+          required: [item, condition]
+          properties:
+            item:
+              type: string
+              example: Fridges and freezers
+            condition:
+              type: string
+              example: Defrosted, empty and upright
+      standardCover:
+        $ref: '../components/common.yaml#/Money'
+
+  ItemInput:
+    type: object
+    required: [description, quantity, weightKg, lengthCm, widthCm, heightCm]
+    properties:
+      catalogueItemId:
+        type: string
+        format: uuid
+        description: Leave out for a custom item.
+      description:
+        type: string
+        minLength: 1
+        example: Single-door fridge
+      quantity:
+        type: integer
+        minimum: 1
+        example: 1
+      weightKg:
+        type: number
+        exclusiveMinimum: 0
+        example: 90
+      lengthCm:
+        type: number
+        exclusiveMinimum: 0
+        example: 60
+      widthCm:
+        type: number
+        exclusiveMinimum: 0
+        example: 65
+      heightCm:
+        type: number
+        exclusiveMinimum: 0
+        example: 110
+
+  AddOnInput:
+    type: object
+    required: [type, quantity]
+    properties:
+      type:
+        $ref: '../components/common.yaml#/AddOnType'
+      quantity:
+        type: integer
+        minimum: 1
+        example: 1
+
+  QuoteRequest:
+    type: object
+    required: [pickup, dropoff, items]
+    properties:
+      pickup:
+        $ref: '../components/common.yaml#/Address'
+      dropoff:
+        $ref: '../components/common.yaml#/Address'
+      items:
+        type: array
+        minItems: 1
+        items:
+          $ref: '#/components/ItemInput'
+      addOns:
+        type: array
+        description: Stairs are worked out from floor and hasLift; do not send STAIRS here.
+        items:
+          $ref: '#/components/AddOnInput'
+      vehicleType:
+        $ref: '../components/common.yaml#/VehicleType'
+      declaredValue:
+        $ref: '../components/common.yaml#/Money'
+
+  AddOnLine:
+    type: object
+    required: [type, quantity, unitPrice, amount]
+    properties:
+      type:
+        $ref: '../components/common.yaml#/AddOnType'
+      quantity:
+        type: integer
+      unitPrice:
+        $ref: '../components/common.yaml#/Money'
+      amount:
+        $ref: '../components/common.yaml#/Money'
+
+  QuoteOption:
+    type: object
+    required: [speedTier, deliveryFee, discount, addOns, addOnsTotal, total]
+    properties:
+      speedTier:
+        $ref: '../components/common.yaml#/SpeedTier'
+      estimatedDelivery:
+        type: string
+        example: 2–3 days
+      deliveryFee:
+        $ref: '../components/common.yaml#/Money'
+      discount:
+        $ref: '../components/common.yaml#/Money'
+      addOns:
+        type: array
+        items:
+          $ref: '#/components/AddOnLine'
+      addOnsTotal:
+        $ref: '../components/common.yaml#/Money'
+      total:
+        $ref: '../components/common.yaml#/Money'
+
+  Quote:
+    type: object
+    required: [id, expiresAt, distanceKm, suggestedVehicle, chargeableWeightKg, options]
+    properties:
+      id:
+        type: string
+        format: uuid
+      expiresAt:
+        type: string
+        format: date-time
+      distanceKm:
+        type: number
+        example: 25.0
+      suggestedVehicle:
+        $ref: '../components/common.yaml#/VehicleType'
+      items:
+        type: array
+        items:
+          type: object
+          properties:
+            description:
+              type: string
+            quantity:
+              type: integer
+            actualWeightKg:
+              type: number
+              example: 90
+            volumetricWeightKg:
+              type: number
+              example: 85.8
+            chargeableWeightKg:
+              type: number
+              example: 90
+      chargeableWeightKg:
+        type: number
+        example: 90
+      weightBand:
+        type: object
+        properties:
+          fromKg:
+            type: number
+            example: 30.01
+          toKg:
+            type: number
+            example: 100
+          fee:
+            $ref: '../components/common.yaml#/Money'
+      options:
+        type: array
+        minItems: 1
+        maxItems: 3
+        items:
+          $ref: '#/components/QuoteOption'
+
+  PromoValidation:
+    type: object
+    required: [code, valid, appliedDiscount, discount, deliveryFee, addOnsTotal, total]
+    properties:
+      code:
+        type: string
+        example: FIRST50
+      valid:
+        type: boolean
+      appliedDiscount:
+        type: string
+        enum: [PROMO_CODE, SPEND_DISCOUNT, NONE]
+      discount:
+        $ref: '../components/common.yaml#/Money'
+      comparedWith:
+        type: object
+        properties:
+          spendDiscount:
+            $ref: '../components/common.yaml#/Money'
+      deliveryFee:
+        $ref: '../components/common.yaml#/Money'
+      addOnsTotal:
+        $ref: '../components/common.yaml#/Money'
+      total:
+        $ref: '../components/common.yaml#/Money'
