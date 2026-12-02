@@ -136,6 +136,33 @@ paths:
   /driver/earnings:
     $ref: './paths/driver.yaml#/driver-earnings'
 
+  /admin/dashboard:
+    $ref: './paths/admin.yaml#/admin-dashboard'
+  /admin/bookings:
+    $ref: './paths/admin.yaml#/admin-bookings'
+  /admin/bookings/{bookingId}/assign:
+    $ref: './paths/admin.yaml#/admin-booking-assign'
+  /admin/drivers:
+    $ref: './paths/admin.yaml#/admin-drivers'
+  /admin/drivers/{driverId}/approve:
+    $ref: './paths/admin.yaml#/admin-driver-approve'
+  /admin/drivers/{driverId}/reject:
+    $ref: './paths/admin.yaml#/admin-driver-reject'
+  /admin/drivers/{driverId}/suspend:
+    $ref: './paths/admin.yaml#/admin-driver-suspend'
+  /admin/pricing:
+    $ref: './paths/admin.yaml#/admin-pricing'
+  /admin/pricing/vehicle-rates/{vehicleType}:
+    $ref: './paths/admin.yaml#/admin-vehicle-rate'
+  /admin/promo-codes:
+    $ref: './paths/admin.yaml#/admin-promo-codes'
+  /admin/refunds:
+    $ref: './paths/admin.yaml#/admin-refunds'
+  /admin/refunds/{refundId}/approve:
+    $ref: './paths/admin.yaml#/admin-refund-approve'
+  /admin/audit-log:
+    $ref: './paths/admin.yaml#/admin-audit-log'
+
 components:
   securitySchemes:
     bearerAuth:

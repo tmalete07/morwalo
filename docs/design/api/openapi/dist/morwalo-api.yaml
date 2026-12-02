@@ -1,0 +1,3439 @@
+openapi: 3.1.0
+info:
+  title: Morwalo API
+  version: 0.1.0
+  summary: Courier platform for parcels and big items in Gauteng.
+  description: |
+    API for the Morwalo Customer app, Driver app and admin website.
+
+    - Conventions: see `docs/design/api/01-conventions.md`
+    - Full endpoint list: see `docs/design/api/02-endpoints.md`
+    - Examples: see `docs/design/api/03-examples.md`
+
+    This spec covers the core booking journey (design-first). Other endpoints
+    are added as they are built.
+  contact:
+    name: Tapiso Malete
+  license:
+    name: Proprietary - all rights reserved
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local (Docker Compose)
+security:
+  - bearerAuth: []
+tags:
+  - name: Auth
+    description: OTP login for customers and drivers, password + OTP for admins
+  - name: Catalogue
+    description: Item catalogue and item rules
+  - name: Quotes
+    description: Pricing (BR-06 to BR-14)
+  - name: Promotions
+    description: Promo codes and spend discounts (BR-19 to BR-25)
+  - name: Bookings
+    description: Customer bookings, cancellations and price changes
+  - name: Driver jobs
+    description: Offers and job steps for drivers
+  - name: Admin
+    description: Admin website endpoints
+  - name: Webhooks
+    description: Calls from external services
+paths:
+  /auth/otp/request:
+    post:
+      tags:
+        - Auth
+      summary: Send a one-time PIN to a phone number
+      operationId: requestOtp
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - phone
+              properties:
+                phone:
+                  type: string
+                  pattern: ^\+27\d{9}$
+                  example: '+27821234567'
+      responses:
+        '204':
+          description: OTP sent (prototype - always 123456, no SMS).
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /auth/otp/verify:
+    post:
+      tags:
+        - Auth
+      summary: Check the OTP and log in (creates the account on first login)
+      operationId: verifyOtp
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - phone
+                - code
+              properties:
+                phone:
+                  type: string
+                  pattern: ^\+27\d{9}$
+                  example: '+27821234567'
+                code:
+                  type: string
+                  pattern: ^\d{6}$
+                  example: '123456'
+      responses:
+        '200':
+          description: Logged in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /auth/refresh:
+    post:
+      tags:
+        - Auth
+      summary: Swap a refresh token for new tokens
+      operationId: refreshTokens
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - refreshToken
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: New tokens. The old refresh token can no longer be used.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/logout:
+    post:
+      tags:
+        - Auth
+      summary: Log out (revoke the refresh token)
+      operationId: logout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - refreshToken
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '204':
+          description: Logged out.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/admin/login:
+    post:
+      tags:
+        - Auth
+      summary: Admin step 1 - email and password, then an OTP is sent
+      operationId: adminLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - password
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+                  minLength: 12
+      responses:
+        '204':
+          description: Password correct, OTP sent.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /auth/admin/login/verify:
+    post:
+      tags:
+        - Auth
+      summary: Admin step 2 - check the OTP and log in
+      operationId: adminLoginVerify
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - code
+              properties:
+                email:
+                  type: string
+                  format: email
+                code:
+                  type: string
+                  pattern: ^\d{6}$
+      responses:
+        '200':
+          description: Logged in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /catalogue/items:
+    get:
+      tags:
+        - Catalogue
+      summary: List the item catalogue with typical weights and sizes
+      operationId: listCatalogueItems
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+            example: Appliances
+      responses:
+        '200':
+          description: Active catalogue items.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CatalogueItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /catalogue/rules:
+    get:
+      tags:
+        - Catalogue
+      summary: Prohibited and restricted item lists (BR-01 to BR-03)
+      operationId: getItemRules
+      security: []
+      responses:
+        '200':
+          description: Item rules the customer must accept at booking.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemRules'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /places/autocomplete:
+    get:
+      tags:
+        - Catalogue
+      summary: Address suggestions (calls Google Maps)
+      operationId: autocompletePlaces
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 3
+            example: 12 Main Reef
+      responses:
+        '200':
+          description: Up to 5 suggestions in the service area.
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 5
+                items:
+                  type: object
+                  required:
+                    - address
+                    - location
+                  properties:
+                    address:
+                      type: string
+                      example: 12 Main Reef Rd, Springs
+                    location:
+                      $ref: '#/components/schemas/GeoPoint'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          description: Google Maps unavailable (MAPS_UNAVAILABLE).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /quotes:
+    post:
+      tags:
+        - Quotes
+      summary: Price a delivery for every speed tier
+      description: |
+        Applies BR-06 to BR-14. Chargeable weight = max(actual, L x W x H / 5000), minimum 5 kg.
+        The quote is valid for 15 minutes.
+      operationId: createQuote
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuoteRequest'
+      responses:
+        '201':
+          description: Quote created.
+          headers:
+            Location:
+              description: URL of the new quote.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Quote'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+        '502':
+          description: Distance could not be calculated (MAPS_UNAVAILABLE).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /quotes/{quoteId}:
+    get:
+      tags:
+        - Quotes
+      summary: Get a saved quote
+      operationId: getQuote
+      parameters:
+        - name: quoteId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The quote.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Quote'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /promotions/validate:
+    post:
+      tags:
+        - Promotions
+      summary: Check a promo code against a quote and return the best discount
+      description: |
+        Compares the promo code with any spend discount and applies the bigger one (BR-22).
+        Discounts apply to the delivery fee only, never to add-ons (BR-23).
+      operationId: validatePromoCode
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - quoteId
+                - speedTier
+                - code
+              properties:
+                quoteId:
+                  type: string
+                  format: uuid
+                speedTier:
+                  $ref: '#/components/schemas/SpeedTier'
+                code:
+                  type: string
+                  minLength: 3
+                  maxLength: 20
+                  example: FIRST50
+      responses:
+        '200':
+          description: Code is valid; the best discount is applied.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromoValidation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /bookings:
+    post:
+      tags:
+        - Bookings
+      summary: Create a booking from a quote and start payment
+      description: |
+        Creates the booking in PENDING_PAYMENT and returns a checkout URL from the payment provider.
+        The same Idempotency-Key always returns the same response (BR-17).
+      operationId: createBooking
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/DeviceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBookingRequest'
+      responses:
+        '201':
+          description: Booking created; open the checkout URL to pay.
+          headers:
+            Location:
+              description: URL of the new booking.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingCreated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+        '502':
+          description: Payment provider unavailable (PAYMENT_PROVIDER_ERROR).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    get:
+      tags:
+        - Bookings
+      summary: List my bookings
+      operationId: listMyBookings
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/BookingStatus'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200':
+          description: A page of bookings, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - content
+                  - page
+                properties:
+                  content:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BookingSummary'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /bookings/{bookingId}:
+    get:
+      tags:
+        - Bookings
+      summary: Booking details, timeline, driver and price
+      operationId: getBooking
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: The booking.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /bookings/{bookingId}/pin:
+    get:
+      tags:
+        - Bookings
+      summary: Show the delivery PIN (only to the booking's customer)
+      operationId: getDeliveryPin
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: The 4-digit PIN to share with the receiver.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - pin
+                properties:
+                  pin:
+                    type: string
+                    pattern: ^\d{4}$
+                    example: '4826'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /bookings/{bookingId}/cancellation-fee:
+    get:
+      tags:
+        - Bookings
+      summary: What cancelling now would cost (BR-29)
+      operationId: getCancellationFee
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: Fee and refund if cancelled now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancellationFee'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /bookings/{bookingId}/cancel:
+    post:
+      tags:
+        - Bookings
+      summary: Cancel the booking; refund minus the fee
+      operationId: cancelBooking
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  maxLength: 200
+                  example: No longer needed
+      responses:
+        '200':
+          description: Cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /bookings/{bookingId}/price-changes/{changeId}/approve:
+    post:
+      tags:
+        - Bookings
+      summary: Approve a new price after a pickup mismatch and pay the difference (BR-27)
+      operationId: approvePriceChange
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+        - $ref: '#/components/parameters/ChangeId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Approved. Pay the difference at the checkout URL if one is returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - bookingStatus
+                  - newTotal
+                  - difference
+                properties:
+                  bookingStatus:
+                    $ref: '#/components/schemas/BookingStatus'
+                  newTotal:
+                    $ref: '#/components/schemas/Money'
+                  difference:
+                    $ref: '#/components/schemas/Money'
+                  checkoutUrl:
+                    type: string
+                    format: uri
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /bookings/{bookingId}/price-changes/{changeId}/reject:
+    post:
+      tags:
+        - Bookings
+      summary: Reject the new price (cancels with the arrived-at-pickup fee)
+      operationId: rejectPriceChange
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+        - $ref: '#/components/parameters/ChangeId'
+      responses:
+        '200':
+          description: Rejected and cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /bookings/{bookingId}/failed-delivery-choice:
+    post:
+      tags:
+        - Bookings
+      summary: Choose return or rebook after a failed delivery (BR-30)
+      operationId: chooseFailedDeliveryOption
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - choice
+              properties:
+                choice:
+                  type: string
+                  enum:
+                    - RETURN
+                    - REBOOK
+                rebookDate:
+                  type: string
+                  format: date
+                  description: Required when choice is REBOOK.
+      responses:
+        '200':
+          description: Choice recorded; any extra charge is shown.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - bookingStatus
+                  - extraCharge
+                properties:
+                  bookingStatus:
+                    $ref: '#/components/schemas/BookingStatus'
+                  extraCharge:
+                    $ref: '#/components/schemas/Money'
+                  newBookingId:
+                    type: string
+                    format: uuid
+                  checkoutUrl:
+                    type: string
+                    format: uri
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /bookings/{bookingId}/receipt:
+    get:
+      tags:
+        - Bookings
+      summary: Download the PDF receipt
+      operationId: downloadReceipt
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: The receipt.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /bookings/{bookingId}/rating:
+    post:
+      tags:
+        - Bookings
+      summary: Rate the driver (BR-33)
+      operationId: rateDriver
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RatingRequest'
+      responses:
+        '201':
+          description: Rating saved.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /bookings/{bookingId}/tip:
+    post:
+      tags:
+        - Bookings
+      summary: Tip the driver - max R500, within 24 hours of delivery (BR-26)
+      operationId: tipDriver
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - amount
+              properties:
+                amount:
+                  $ref: '#/components/schemas/Money'
+      responses:
+        '201':
+          description: Tip started; open the checkout URL to pay.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - checkoutUrl
+                properties:
+                  checkoutUrl:
+                    type: string
+                    format: uri
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+  /public/track/{token}:
+    get:
+      tags:
+        - Bookings
+      summary: Receiver tracking link (no login)
+      description: The token is a long random value sent by SMS, valid until 24 hours after delivery.
+      operationId: trackByToken
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 32
+      responses:
+        '200':
+          description: Limited tracking view for the receiver.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrackingView'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /webhooks/payments:
+    post:
+      tags:
+        - Webhooks
+      summary: Payment and refund results from the payment provider
+      description: |
+        Signature-checked with the provider's secret. Each eventId is processed once;
+        repeats return 202 and are ignored.
+      operationId: receivePaymentWebhook
+      security: []
+      parameters:
+        - name: X-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentWebhookEvent'
+      responses:
+        '202':
+          description: Accepted for processing.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /driver/online:
+    post:
+      tags:
+        - Driver jobs
+      summary: Go online (approved drivers only)
+      operationId: goOnline
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - location
+              properties:
+                location:
+                  $ref: '#/components/schemas/GeoPoint'
+      responses:
+        '204':
+          description: Online; Express offers can now arrive.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /driver/offline:
+    post:
+      tags:
+        - Driver jobs
+      summary: Go offline (not while on a job)
+      operationId: goOffline
+      responses:
+        '204':
+          description: Offline.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /driver/offers:
+    get:
+      tags:
+        - Driver jobs
+      summary: Open job and route offers for me
+      operationId: listMyOffers
+      responses:
+        '200':
+          description: Offers that have not expired.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Offer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /driver/offers/{offerId}/accept:
+    post:
+      tags:
+        - Driver jobs
+      summary: Accept an offer - the first driver to accept wins
+      operationId: acceptOffer
+      parameters:
+        - $ref: '#/components/parameters/OfferId'
+      responses:
+        '200':
+          description: Accepted. The job or route is now mine.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - offerId
+                  - status
+                properties:
+                  offerId:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum:
+                      - ACCEPTED
+                  bookingId:
+                    type: string
+                    format: uuid
+                    description: Present for an Express job.
+                  route:
+                    $ref: '#/components/schemas/RouteSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /driver/offers/{offerId}/decline:
+    post:
+      tags:
+        - Driver jobs
+      summary: Decline an offer (no penalty for customers rated below 3.5, BR-35)
+      operationId: declineOffer
+      parameters:
+        - $ref: '#/components/parameters/OfferId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  enum:
+                    - TOO_FAR
+                    - LOW_CUSTOMER_RATING
+                    - VEHICLE_FULL
+                    - OTHER
+      responses:
+        '204':
+          description: Declined.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /driver/jobs:
+    get:
+      tags:
+        - Driver jobs
+      summary: My current and upcoming jobs
+      operationId: listMyJobs
+      parameters:
+        - name: date
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Jobs in stop order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /driver/jobs/{bookingId}:
+    get:
+      tags:
+        - Driver jobs
+      summary: Job details - addresses, items, add-ons, customer first name
+      operationId: getMyJob
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: The job.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /driver/jobs/{bookingId}/start:
+    post:
+      tags:
+        - Driver jobs
+      summary: Start trip (DRIVER_ASSIGNED to EN_ROUTE_TO_PICKUP)
+      operationId: startJob
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          $ref: '#/components/responses/StepOk'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /driver/jobs/{bookingId}/arrived-pickup:
+    post:
+      tags:
+        - Driver jobs
+      summary: Arrived at pickup - the waiting timer starts (BR-13)
+      operationId: arrivedAtPickup
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          $ref: '#/components/responses/StepOk'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /driver/jobs/{bookingId}/photos:
+    post:
+      tags:
+        - Driver jobs
+      summary: Upload a proof photo (may be sent later from the offline queue)
+      operationId: uploadJobPhoto
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+                - stage
+                - takenAt
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: JPEG, max 5 MB.
+                stage:
+                  type: string
+                  enum:
+                    - PICKUP
+                    - DELIVERY
+                    - MISMATCH
+                    - REFUSAL
+                    - FAILED
+                takenAt:
+                  type: string
+                  format: date-time
+                  description: Time on the phone when the photo was taken.
+                lat:
+                  type: number
+                lng:
+                  type: number
+      responses:
+        '201':
+          description: Photo stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - photoId
+                properties:
+                  photoId:
+                    type: string
+                    example: ph_01
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /driver/jobs/{bookingId}/pickup:
+    post:
+      tags:
+        - Driver jobs
+      summary: Confirm pickup - items match (to PICKED_UP)
+      operationId: confirmPickup
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhotoRefs'
+      responses:
+        '200':
+          $ref: '#/components/responses/StepOk'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /driver/jobs/{bookingId}/mismatch:
+    post:
+      tags:
+        - Driver jobs
+      summary: Report the real items - a new price goes to the customer (BR-27)
+      operationId: reportMismatch
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - reason
+                - items
+                - photoIds
+              properties:
+                reason:
+                  type: string
+                  example: Customer added a microwave
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    $ref: '#/components/schemas/ItemInput'
+                photoIds:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+      responses:
+        '201':
+          description: Price change created; waiting for the customer.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - priceChangeId
+                  - bookingStatus
+                  - oldTotal
+                  - newTotal
+                  - difference
+                  - customerMustRespondBy
+                properties:
+                  priceChangeId:
+                    type: string
+                    format: uuid
+                  bookingStatus:
+                    $ref: '#/components/schemas/BookingStatus'
+                  chargeableWeightKg:
+                    type: number
+                  oldTotal:
+                    $ref: '#/components/schemas/Money'
+                  newTotal:
+                    $ref: '#/components/schemas/Money'
+                  difference:
+                    $ref: '#/components/schemas/Money'
+                  customerMustRespondBy:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+  /driver/jobs/{bookingId}/refuse:
+    post:
+      tags:
+        - Driver jobs
+      summary: Refuse a prohibited item (to REFUSED, R100 call-out fee, BR-28)
+      operationId: refuseItem
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - reason
+                - photoIds
+              properties:
+                reason:
+                  type: string
+                  enum:
+                    - LIVING_THING
+                    - FLAMMABLE
+                    - FIREARM
+                    - ILLEGAL_GOODS
+                    - VALUABLES
+                    - PERISHABLE_FOOD
+                    - LEAKING_OR_UNPACKED
+                    - OTHER
+                note:
+                  type: string
+                  maxLength: 300
+                photoIds:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/StepOk'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /driver/jobs/{bookingId}/in-transit:
+    post:
+      tags:
+        - Driver jobs
+      summary: Left pickup (to IN_TRANSIT)
+      operationId: markInTransit
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          $ref: '#/components/responses/StepOk'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /driver/jobs/{bookingId}/arrived-dropoff:
+    post:
+      tags:
+        - Driver jobs
+      summary: Arrived at drop-off - the 15-minute wait starts
+      operationId: arrivedAtDropoff
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          $ref: '#/components/responses/StepOk'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /driver/jobs/{bookingId}/deliver:
+    post:
+      tags:
+        - Driver jobs
+      summary: Confirm delivery with the receiver's PIN and photos (to DELIVERED, BR-31)
+      operationId: confirmDelivery
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - pin
+                - photoIds
+              properties:
+                pin:
+                  type: string
+                  pattern: ^\d{4}$
+                  example: '4826'
+                photoIds:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Delivered; earnings recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - bookingStatus
+                  - deliveredAt
+                  - earnings
+                properties:
+                  bookingStatus:
+                    $ref: '#/components/schemas/BookingStatus'
+                  deliveredAt:
+                    type: string
+                    format: date-time
+                  earnings:
+                    type: object
+                    required:
+                      - total
+                    properties:
+                      deliveryShare:
+                        $ref: '#/components/schemas/Money'
+                      helperShare:
+                        $ref: '#/components/schemas/Money'
+                      addOnShare:
+                        $ref: '#/components/schemas/Money'
+                      total:
+                        $ref: '#/components/schemas/Money'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+        '423':
+          description: PIN locked after 3 wrong attempts (PIN_LOCKED). Operations has been alerted.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /driver/jobs/{bookingId}/failed:
+    post:
+      tags:
+        - Driver jobs
+      summary: Record a failed delivery (to FAILED_DELIVERY, BR-30)
+      operationId: recordFailedDelivery
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - reason
+                - photoIds
+              properties:
+                reason:
+                  type: string
+                  enum:
+                    - RECEIVER_ABSENT
+                    - WRONG_ADDRESS
+                    - ACCESS_DENIED
+                    - PIN_LOCKED
+                    - OTHER
+                note:
+                  type: string
+                  maxLength: 300
+                photoIds:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/StepOk'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /driver/jobs/{bookingId}/rating:
+    post:
+      tags:
+        - Driver jobs
+      summary: Rate the customer with reasons (BR-33)
+      operationId: rateCustomer
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - score
+              properties:
+                score:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+                reasons:
+                  type: array
+                  items:
+                    type: string
+                    enum:
+                      - NOT_READY
+                      - ITEMS_MISDECLARED
+                      - RUDE_OR_UNSAFE
+                      - UNSAFE_LOCATION
+                comment:
+                  type: string
+                  maxLength: 500
+      responses:
+        '201':
+          description: Rating saved.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /driver/earnings:
+    get:
+      tags:
+        - Driver jobs
+      summary: My earnings per job, including tips
+      operationId: listMyEarnings
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Earnings in the date range.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - total
+                  - lines
+                properties:
+                  total:
+                    $ref: '#/components/schemas/Money'
+                  lines:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - bookingReference
+                        - type
+                        - amount
+                      properties:
+                        bookingReference:
+                          type: string
+                          example: MRW-000123
+                        type:
+                          type: string
+                          enum:
+                            - DELIVERY_SHARE
+                            - HELPER
+                            - ADDON
+                            - TIP
+                        amount:
+                          $ref: '#/components/schemas/Money'
+                        paidOut:
+                          type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /admin/dashboard:
+    get:
+      tags:
+        - Admin
+      summary: Today's jobs, active drivers, revenue and problems (all admins)
+      operationId: getDashboard
+      responses:
+        '200':
+          description: Dashboard figures for today.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - date
+                  - bookingsByStatus
+                  - activeDrivers
+                  - revenue
+                  - problems
+                properties:
+                  date:
+                    type: string
+                    format: date
+                  bookingsByStatus:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                    example:
+                      BOOKED: 12
+                      IN_TRANSIT: 5
+                      DELIVERED: 31
+                  activeDrivers:
+                    type: integer
+                    example: 18
+                  revenue:
+                    $ref: '#/components/schemas/Money'
+                  problems:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - type
+                        - bookingReference
+                      properties:
+                        type:
+                          type: string
+                          enum:
+                            - NO_DRIVER
+                            - PIN_LOCKED
+                            - PRICE_CHANGE_WAITING
+                            - CLAIM_OPEN
+                            - ROUTE_NOT_TAKEN
+                        bookingReference:
+                          type: string
+                          example: MRW-000123
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/bookings:
+    get:
+      tags:
+        - Admin
+      summary: Search bookings (SUPER, OPERATIONS, SUPPORT)
+      operationId: searchBookings
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Booking reference, customer phone or name.
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/BookingStatus'
+        - name: date
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: driverId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200':
+          description: A page of bookings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - content
+                  - page
+                properties:
+                  content:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BookingSummary'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/bookings/{bookingId}/assign:
+    post:
+      tags:
+        - Admin
+      summary: Assign or reassign a driver (SUPER, OPERATIONS)
+      operationId: assignDriver
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - driverId
+              properties:
+                driverId:
+                  type: string
+                  format: uuid
+                reason:
+                  type: string
+                  maxLength: 200
+      responses:
+        '200':
+          description: Driver assigned; recorded in the audit log.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - bookingStatus
+                  - driverId
+                properties:
+                  bookingStatus:
+                    $ref: '#/components/schemas/BookingStatus'
+                  driverId:
+                    type: string
+                    format: uuid
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/drivers:
+    get:
+      tags:
+        - Admin
+      summary: List drivers (SUPER, OPERATIONS)
+      operationId: listDrivers
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/DriverStatus'
+        - name: documentsExpiringWithinDays
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            example: 30
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: A page of drivers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - content
+                  - page
+                properties:
+                  content:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DriverSummary'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/drivers/{driverId}/approve:
+    post:
+      tags:
+        - Admin
+      summary: Approve a driver (SUPER, OPERATIONS)
+      operationId: approveDriver
+      parameters:
+        - $ref: '#/components/parameters/DriverId'
+      responses:
+        '200':
+          $ref: '#/components/responses/DriverStatusChanged'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/drivers/{driverId}/reject:
+    post:
+      tags:
+        - Admin
+      summary: Reject a driver with a reason - can reapply after 30 days (SUPER, OPERATIONS)
+      operationId: rejectDriver
+      parameters:
+        - $ref: '#/components/parameters/DriverId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/DriverStatusChanged'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/drivers/{driverId}/suspend:
+    post:
+      tags:
+        - Admin
+      summary: Suspend a driver with a reason (SUPER, OPERATIONS)
+      operationId: suspendDriver
+      parameters:
+        - $ref: '#/components/parameters/DriverId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/DriverStatusChanged'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/pricing:
+    get:
+      tags:
+        - Admin
+      summary: All pricing settings (all admins)
+      operationId: getPricing
+      responses:
+        '200':
+          description: Current pricing settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - vehicleRates
+                  - weightBands
+                  - speedTiers
+                  - addOnPrices
+                properties:
+                  vehicleRates:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VehicleRate'
+                  weightBands:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - fromKg
+                        - toKg
+                        - fee
+                      properties:
+                        fromKg:
+                          type: number
+                        toKg:
+                          type: number
+                        fee:
+                          $ref: '#/components/schemas/Money'
+                  speedTiers:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - code
+                        - multiplier
+                      properties:
+                        code:
+                          $ref: '#/components/schemas/SpeedTier'
+                        multiplier:
+                          type: number
+                          example: 0.75
+                  addOnPrices:
+                    type: object
+                    additionalProperties:
+                      $ref: '#/components/schemas/Money'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/pricing/vehicle-rates/{vehicleType}:
+    put:
+      tags:
+        - Admin
+      summary: Change a vehicle rate - new quotes only (SUPER only)
+      description: Existing quotes and bookings keep their locked price (BR-16). Recorded in the audit log.
+      operationId: updateVehicleRate
+      parameters:
+        - name: vehicleType
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/VehicleType'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VehicleRate'
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VehicleRate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/promo-codes:
+    get:
+      tags:
+        - Admin
+      summary: List promo codes (SUPER)
+      operationId: listPromoCodes
+      parameters:
+        - name: active
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: A page of promo codes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - content
+                  - page
+                properties:
+                  content:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PromoCode'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - Admin
+      summary: Create a promo code (SUPER)
+      operationId: createPromoCode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromoCode'
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromoCode'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/refunds:
+    get:
+      tags:
+        - Admin
+      summary: List refunds, e.g. waiting for approval (SUPER, FINANCE)
+      operationId: listRefunds
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/RefundStatus'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: A page of refunds.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - content
+                  - page
+                properties:
+                  content:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Refund'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - Admin
+      summary: Request a refund (SUPER, SUPPORT)
+      operationId: requestRefund
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - paymentId
+                - amount
+                - reason
+              properties:
+                paymentId:
+                  type: string
+                  format: uuid
+                amount:
+                  $ref: '#/components/schemas/Money'
+                reason:
+                  type: string
+                  maxLength: 300
+      responses:
+        '201':
+          description: Refund requested; waiting for Finance.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refund'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+  /admin/refunds/{refundId}/approve:
+    post:
+      tags:
+        - Admin
+      summary: Approve a refund and send it to the payment provider (SUPER, FINANCE)
+      operationId: approveRefund
+      parameters:
+        - name: refundId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Approved and sent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refund'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/audit-log:
+    get:
+      tags:
+        - Admin
+      summary: Who changed what and when (SUPER)
+      operationId: getAuditLog
+      parameters:
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+            example: PRICE_CHANGED
+        - name: actorId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: A page of audit entries, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - content
+                  - page
+                properties:
+                  content:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - action
+                        - actor
+                        - at
+                      properties:
+                        action:
+                          type: string
+                          example: PRICE_CHANGED
+                        actor:
+                          type: string
+                          example: Super admin
+                        entityType:
+                          type: string
+                          example: VEHICLE_RATE
+                        entityId:
+                          type: string
+                        oldValue:
+                          type: object
+                        newValue:
+                          type: object
+                        at:
+                          type: string
+                          format: date-time
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token from /auth/otp/verify or /auth/admin/login/verify.
+  schemas:
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_FAILED
+        - UNAUTHENTICATED
+        - OTP_INVALID
+        - FORBIDDEN
+        - ACCOUNT_SUSPENDED
+        - NOT_FOUND
+        - QUOTE_EXPIRED
+        - INVALID_STATUS_TRANSITION
+        - JOB_ALREADY_TAKEN
+        - CANCELLATION_NOT_ALLOWED
+        - IDEMPOTENCY_KEY_REUSED
+        - OUTSIDE_SERVICE_AREA
+        - PROHIBITED_ITEM
+        - ITEM_TOO_HEAVY
+        - PROMO_INVALID
+        - TIP_TOO_LARGE
+        - TIP_WINDOW_CLOSED
+        - CLAIM_WINDOW_CLOSED
+        - REAPPLY_TOO_SOON
+        - PIN_INCORRECT
+        - PIN_LOCKED
+        - RATE_LIMITED
+        - PAYMENT_PROVIDER_ERROR
+        - MAPS_UNAVAILABLE
+        - INTERNAL_ERROR
+    FieldError:
+      type: object
+      required:
+        - field
+        - message
+      properties:
+        field:
+          type: string
+          example: items[0].weightKg
+        message:
+          type: string
+          example: must be greater than 0
+    Problem:
+      type: object
+      description: Error response based on RFC 9457 Problem Details, plus a Morwalo error code.
+      required:
+        - type
+        - title
+        - status
+        - code
+        - requestId
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://morwalo.co.za/errors/promo-invalid
+        title:
+          type: string
+          example: Promo code can't be used
+        status:
+          type: integer
+          example: 422
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        detail:
+          type: string
+          example: This code is for first orders only.
+        reason:
+          type: string
+          description: Extra reason for some codes, e.g. PROMO_INVALID.
+          example: FIRST_ORDER_ONLY
+        attemptsLeft:
+          type: integer
+          description: Only for PIN_INCORRECT.
+          minimum: 0
+        instance:
+          type: string
+          example: /api/v1/promotions/validate
+        requestId:
+          type: string
+          format: uuid
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldError'
+    UserType:
+      type: string
+      enum:
+        - CUSTOMER
+        - DRIVER
+        - ADMIN
+    AdminRole:
+      type: string
+      enum:
+        - SUPER_ADMIN
+        - OPERATIONS
+        - SUPPORT
+        - FINANCE
+    TokenResponse:
+      type: object
+      required:
+        - accessToken
+        - accessTokenExpiresIn
+        - refreshToken
+        - user
+      properties:
+        accessToken:
+          type: string
+          description: JWT, valid for 15 minutes.
+        accessTokenExpiresIn:
+          type: integer
+          description: Seconds until the access token expires.
+          example: 900
+        refreshToken:
+          type: string
+          description: Valid for 30 days, replaced on every use.
+        user:
+          type: object
+          required:
+            - id
+            - userType
+          properties:
+            id:
+              type: string
+              format: uuid
+            fullName:
+              type: string
+              example: Lerato M.
+            userType:
+              $ref: '#/components/schemas/UserType'
+            roles:
+              type: array
+              description: Admin roles only.
+              items:
+                $ref: '#/components/schemas/AdminRole'
+            isNewAccount:
+              type: boolean
+    CatalogueItem:
+      type: object
+      required:
+        - id
+        - name
+        - category
+        - defaultWeightKg
+        - lengthCm
+        - widthCm
+        - heightCm
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Single-door fridge
+        category:
+          type: string
+          example: Appliances
+        defaultWeightKg:
+          type: number
+          example: 90
+        lengthCm:
+          type: number
+          example: 60
+        widthCm:
+          type: number
+          example: 65
+        heightCm:
+          type: number
+          example: 110
+        isRestricted:
+          type: boolean
+          description: Carried with conditions (BR-02).
+        handlingNote:
+          type: string
+          example: Must be defrosted, empty and transported upright.
+    Money:
+      type: object
+      description: An amount in rand. The amount is a string with 2 decimals so it is never rounded like a float.
+      required:
+        - amount
+        - currency
+      properties:
+        amount:
+          type: string
+          pattern: ^-?\d+\.\d{2}$
+          example: '775.00'
+        currency:
+          type: string
+          enum:
+            - ZAR
+          example: ZAR
+    ItemRules:
+      type: object
+      required:
+        - prohibited
+        - restricted
+      properties:
+        prohibited:
+          type: array
+          items:
+            type: string
+          example:
+            - Living things
+            - Gas cylinders
+            - Firearms and ammunition
+        restricted:
+          type: array
+          items:
+            type: object
+            required:
+              - item
+              - condition
+            properties:
+              item:
+                type: string
+                example: Fridges and freezers
+              condition:
+                type: string
+                example: Defrosted, empty and upright
+        standardCover:
+          $ref: '#/components/schemas/Money'
+    GeoPoint:
+      type: object
+      required:
+        - lat
+        - lng
+      properties:
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+          example: -26.2541
+        lng:
+          type: number
+          minimum: -180
+          maximum: 180
+          example: 28.4425
+    Address:
+      type: object
+      required:
+        - address
+        - location
+      properties:
+        address:
+          type: string
+          minLength: 1
+          example: 12 Main Reef Rd, Springs
+        location:
+          $ref: '#/components/schemas/GeoPoint'
+        floor:
+          type: integer
+          minimum: 0
+          default: 0
+        hasLift:
+          type: boolean
+          default: false
+    ItemInput:
+      type: object
+      required:
+        - description
+        - quantity
+        - weightKg
+        - lengthCm
+        - widthCm
+        - heightCm
+      properties:
+        catalogueItemId:
+          type: string
+          format: uuid
+          description: Leave out for a custom item.
+        description:
+          type: string
+          minLength: 1
+          example: Single-door fridge
+        quantity:
+          type: integer
+          minimum: 1
+          example: 1
+        weightKg:
+          type: number
+          exclusiveMinimum: 0
+          example: 90
+        lengthCm:
+          type: number
+          exclusiveMinimum: 0
+          example: 60
+        widthCm:
+          type: number
+          exclusiveMinimum: 0
+          example: 65
+        heightCm:
+          type: number
+          exclusiveMinimum: 0
+          example: 110
+    AddOnType:
+      type: string
+      enum:
+        - HELPER
+        - STAIRS
+        - PACKING
+        - WAITING
+        - EXTRA_COVER
+        - SUNDAY_EXPRESS
+    AddOnInput:
+      type: object
+      required:
+        - type
+        - quantity
+      properties:
+        type:
+          $ref: '#/components/schemas/AddOnType'
+        quantity:
+          type: integer
+          minimum: 1
+          example: 1
+    VehicleType:
+      type: string
+      enum:
+        - PANEL_VAN
+        - MINI_TRUCK
+    QuoteRequest:
+      type: object
+      required:
+        - pickup
+        - dropoff
+        - items
+      properties:
+        pickup:
+          $ref: '#/components/schemas/Address'
+        dropoff:
+          $ref: '#/components/schemas/Address'
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ItemInput'
+        addOns:
+          type: array
+          description: Stairs are worked out from floor and hasLift; do not send STAIRS here.
+          items:
+            $ref: '#/components/schemas/AddOnInput'
+        vehicleType:
+          $ref: '#/components/schemas/VehicleType'
+        declaredValue:
+          $ref: '#/components/schemas/Money'
+    SpeedTier:
+      type: string
+      enum:
+        - EXPRESS
+        - STANDARD
+        - SAVER
+    AddOnLine:
+      type: object
+      required:
+        - type
+        - quantity
+        - unitPrice
+        - amount
+      properties:
+        type:
+          $ref: '#/components/schemas/AddOnType'
+        quantity:
+          type: integer
+        unitPrice:
+          $ref: '#/components/schemas/Money'
+        amount:
+          $ref: '#/components/schemas/Money'
+    QuoteOption:
+      type: object
+      required:
+        - speedTier
+        - deliveryFee
+        - discount
+        - addOns
+        - addOnsTotal
+        - total
+      properties:
+        speedTier:
+          $ref: '#/components/schemas/SpeedTier'
+        estimatedDelivery:
+          type: string
+          example: 2–3 days
+        deliveryFee:
+          $ref: '#/components/schemas/Money'
+        discount:
+          $ref: '#/components/schemas/Money'
+        addOns:
+          type: array
+          items:
+            $ref: '#/components/schemas/AddOnLine'
+        addOnsTotal:
+          $ref: '#/components/schemas/Money'
+        total:
+          $ref: '#/components/schemas/Money'
+    Quote:
+      type: object
+      required:
+        - id
+        - expiresAt
+        - distanceKm
+        - suggestedVehicle
+        - chargeableWeightKg
+        - options
+      properties:
+        id:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+        distanceKm:
+          type: number
+          example: 25
+        suggestedVehicle:
+          $ref: '#/components/schemas/VehicleType'
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              description:
+                type: string
+              quantity:
+                type: integer
+              actualWeightKg:
+                type: number
+                example: 90
+              volumetricWeightKg:
+                type: number
+                example: 85.8
+              chargeableWeightKg:
+                type: number
+                example: 90
+        chargeableWeightKg:
+          type: number
+          example: 90
+        weightBand:
+          type: object
+          properties:
+            fromKg:
+              type: number
+              example: 30.01
+            toKg:
+              type: number
+              example: 100
+            fee:
+              $ref: '#/components/schemas/Money'
+        options:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/QuoteOption'
+    PromoValidation:
+      type: object
+      required:
+        - code
+        - valid
+        - appliedDiscount
+        - discount
+        - deliveryFee
+        - addOnsTotal
+        - total
+      properties:
+        code:
+          type: string
+          example: FIRST50
+        valid:
+          type: boolean
+        appliedDiscount:
+          type: string
+          enum:
+            - PROMO_CODE
+            - SPEND_DISCOUNT
+            - NONE
+        discount:
+          $ref: '#/components/schemas/Money'
+        comparedWith:
+          type: object
+          properties:
+            spendDiscount:
+              $ref: '#/components/schemas/Money'
+        deliveryFee:
+          $ref: '#/components/schemas/Money'
+        addOnsTotal:
+          $ref: '#/components/schemas/Money'
+        total:
+          $ref: '#/components/schemas/Money'
+    BookingStatus:
+      type: string
+      enum:
+        - QUOTE
+        - PENDING_PAYMENT
+        - BOOKED
+        - DRIVER_ASSIGNED
+        - EN_ROUTE_TO_PICKUP
+        - ARRIVED_AT_PICKUP
+        - AWAITING_PRICE_APPROVAL
+        - REFUSED
+        - PICKED_UP
+        - IN_TRANSIT
+        - ARRIVED_AT_DROPOFF
+        - DELIVERED
+        - FAILED_DELIVERY
+        - RETURNED
+        - CANCELLED
+    BookingSummary:
+      type: object
+      required:
+        - id
+        - reference
+        - status
+        - scheduledDate
+        - total
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          type: string
+          example: MRW-000123
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        speedTier:
+          $ref: '#/components/schemas/SpeedTier'
+        scheduledDate:
+          type: string
+          format: date
+        dropoffAddress:
+          type: string
+        total:
+          $ref: '#/components/schemas/Money'
+    PageMeta:
+      type: object
+      required:
+        - number
+        - size
+        - totalElements
+        - totalPages
+      properties:
+        number:
+          type: integer
+          minimum: 0
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        totalElements:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+    CreateBookingRequest:
+      type: object
+      required:
+        - quoteId
+        - speedTier
+        - scheduledDate
+        - receiver
+        - acceptedItemRules
+      properties:
+        quoteId:
+          type: string
+          format: uuid
+        speedTier:
+          $ref: '#/components/schemas/SpeedTier'
+        promoCode:
+          type: string
+          example: FIRST50
+        scheduledDate:
+          type: string
+          format: date
+          example: '2026-12-04'
+        timeSlot:
+          type: string
+          description: Not used for Express (as soon as possible).
+          example: 08:00-12:00
+        receiver:
+          type: object
+          required:
+            - name
+            - phone
+          properties:
+            name:
+              type: string
+              example: Thabo M.
+            phone:
+              type: string
+              pattern: ^\+27\d{9}$
+              example: '+27831234567'
+        acceptedItemRules:
+          type: boolean
+          const: true
+          description: Must be true (BR-03).
+    PriceBreakdown:
+      type: object
+      required:
+        - deliveryFee
+        - discount
+        - addOnsTotal
+        - total
+      properties:
+        deliveryFee:
+          $ref: '#/components/schemas/Money'
+        discount:
+          $ref: '#/components/schemas/Money'
+        addOnsTotal:
+          $ref: '#/components/schemas/Money'
+        total:
+          $ref: '#/components/schemas/Money'
+    BookingCreated:
+      type: object
+      required:
+        - id
+        - reference
+        - status
+        - price
+        - payment
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          type: string
+          pattern: ^MRW-\d{6}$
+          example: MRW-000123
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        speedTier:
+          $ref: '#/components/schemas/SpeedTier'
+        vehicleType:
+          $ref: '#/components/schemas/VehicleType'
+        scheduledDate:
+          type: string
+          format: date
+        timeSlot:
+          type: string
+        price:
+          $ref: '#/components/schemas/PriceBreakdown'
+        payment:
+          type: object
+          required:
+            - id
+            - status
+            - checkoutUrl
+          properties:
+            id:
+              type: string
+              format: uuid
+            status:
+              type: string
+              enum:
+                - PENDING
+                - SUCCEEDED
+                - FAILED
+            checkoutUrl:
+              type: string
+              format: uri
+            expiresAt:
+              type: string
+              format: date-time
+    Booking:
+      type: object
+      required:
+        - id
+        - reference
+        - status
+        - speedTier
+        - pickup
+        - dropoff
+        - timeline
+        - price
+        - allowedActions
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          type: string
+          example: MRW-000123
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        speedTier:
+          $ref: '#/components/schemas/SpeedTier'
+        scheduledDate:
+          type: string
+          format: date
+        pickup:
+          type: object
+          properties:
+            address:
+              type: string
+        dropoff:
+          type: object
+          properties:
+            address:
+              type: string
+        driver:
+          type: object
+          description: Present once a driver is assigned.
+          properties:
+            firstName:
+              type: string
+              example: Sipho
+            rating:
+              type: number
+              example: 4.8
+            vehicle:
+              type: object
+              properties:
+                type:
+                  $ref: '#/components/schemas/VehicleType'
+                make:
+                  type: string
+                model:
+                  type: string
+                registration:
+                  type: string
+                  description: Partly hidden.
+        timeline:
+          type: array
+          items:
+            type: object
+            required:
+              - status
+              - at
+            properties:
+              status:
+                $ref: '#/components/schemas/BookingStatus'
+              at:
+                type: string
+                format: date-time
+        price:
+          $ref: '#/components/schemas/PriceBreakdown'
+        allowedActions:
+          type: array
+          description: Buttons the app should show for the current status.
+          items:
+            type: string
+            enum:
+              - CANCEL
+              - VIEW_PIN
+              - APPROVE_PRICE_CHANGE
+              - CHOOSE_FAILED_OPTION
+              - RATE
+              - TIP
+              - CLAIM
+              - DOWNLOAD_RECEIPT
+    CancellationFee:
+      type: object
+      required:
+        - status
+        - cancellable
+      properties:
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        cancellable:
+          type: boolean
+        fee:
+          $ref: '#/components/schemas/Money'
+        refund:
+          $ref: '#/components/schemas/Money'
+        promoRestored:
+          type: boolean
+    CancelResult:
+      type: object
+      required:
+        - bookingStatus
+        - fee
+        - refund
+      properties:
+        bookingStatus:
+          $ref: '#/components/schemas/BookingStatus'
+        fee:
+          $ref: '#/components/schemas/Money'
+        refund:
+          type: object
+          required:
+            - amount
+            - currency
+            - status
+          properties:
+            amount:
+              type: string
+              example: '630.00'
+            currency:
+              type: string
+              enum:
+                - ZAR
+            status:
+              type: string
+              enum:
+                - PROCESSING
+                - PAID
+                - NONE
+        promoRestored:
+          type: boolean
+    RatingRequest:
+      type: object
+      required:
+        - score
+      properties:
+        score:
+          type: integer
+          minimum: 1
+          maximum: 5
+        reasons:
+          type: array
+          items:
+            type: string
+        comment:
+          type: string
+          maxLength: 500
+    TrackingView:
+      type: object
+      required:
+        - reference
+        - status
+      properties:
+        reference:
+          type: string
+          example: MRW-000123
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        driverFirstName:
+          type: string
+          example: Sipho
+        driverLocation:
+          $ref: '#/components/schemas/GeoPoint'
+        estimatedArrival:
+          type: string
+          format: date-time
+    PaymentWebhookEvent:
+      type: object
+      required:
+        - eventId
+        - type
+        - createdAt
+        - data
+      properties:
+        eventId:
+          type: string
+          example: evt_01JEXAMPLE7Q2
+        type:
+          type: string
+          enum:
+            - payment.succeeded
+            - payment.failed
+            - refund.succeeded
+            - refund.failed
+        createdAt:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required:
+            - providerReference
+            - merchantReference
+            - amount
+          properties:
+            providerReference:
+              type: string
+            merchantReference:
+              type: string
+              format: uuid
+              description: Morwalo payment or refund ID.
+            amount:
+              $ref: '#/components/schemas/Money'
+    RouteSummary:
+      type: object
+      required:
+        - id
+        - date
+        - stops
+        - payout
+      properties:
+        id:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+        stops:
+          type: integer
+          example: 4
+        distanceKm:
+          type: number
+          example: 61.5
+        payout:
+          $ref: '#/components/schemas/Money'
+    Offer:
+      type: object
+      required:
+        - id
+        - kind
+        - expiresAt
+        - payout
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum:
+            - EXPRESS_JOB
+            - ROUTE
+        expiresAt:
+          type: string
+          format: date-time
+        payout:
+          $ref: '#/components/schemas/Money'
+        distanceToPickupKm:
+          type: number
+          example: 4.2
+        vehicleType:
+          $ref: '#/components/schemas/VehicleType'
+        itemsSummary:
+          type: string
+          example: 1 single-door fridge (90 kg), 1 helper
+        customerRating:
+          type:
+            - number
+            - 'null'
+          description: Null means a New customer (fewer than 5 rated jobs).
+        route:
+          $ref: '#/components/schemas/RouteSummary'
+    Job:
+      type: object
+      required:
+        - bookingId
+        - reference
+        - status
+        - pickup
+        - dropoff
+        - items
+      properties:
+        bookingId:
+          type: string
+          format: uuid
+        reference:
+          type: string
+          example: MRW-000123
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        stopOrder:
+          type: integer
+          description: Position in the route, if part of one.
+        customerFirstName:
+          type: string
+          example: Lerato
+        pickup:
+          $ref: '#/components/schemas/Address'
+        dropoff:
+          $ref: '#/components/schemas/Address'
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              description:
+                type: string
+              quantity:
+                type: integer
+              weightKg:
+                type: number
+              handlingNote:
+                type: string
+        addOns:
+          type: array
+          items:
+            type: object
+            properties:
+              type:
+                $ref: '#/components/schemas/AddOnType'
+              quantity:
+                type: integer
+        payout:
+          $ref: '#/components/schemas/Money'
+    PhotoRefs:
+      type: object
+      required:
+        - photoIds
+      properties:
+        photoIds:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          example:
+            - ph_01
+            - ph_02
+    DriverStatus:
+      type: string
+      enum:
+        - APPLIED
+        - UNDER_REVIEW
+        - APPROVED
+        - REJECTED
+        - SUSPENDED
+        - DEACTIVATED
+    DriverSummary:
+      type: object
+      required:
+        - id
+        - fullName
+        - status
+      properties:
+        id:
+          type: string
+          format: uuid
+        fullName:
+          type: string
+          example: Sipho N.
+        status:
+          $ref: '#/components/schemas/DriverStatus'
+        online:
+          type: boolean
+        rating:
+          type:
+            - number
+            - 'null'
+        vehicleTypes:
+          type: array
+          items:
+            $ref: '#/components/schemas/VehicleType'
+        nextDocumentExpiry:
+          type: string
+          format: date
+    ReasonRequest:
+      type: object
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          minLength: 5
+          maxLength: 300
+          example: Roadworthy certificate has expired
+    VehicleRate:
+      type: object
+      required:
+        - baseFee
+        - ratePerKm
+        - minimumCharge
+        - maxLoadKg
+      properties:
+        vehicleType:
+          $ref: '#/components/schemas/VehicleType'
+        baseFee:
+          $ref: '#/components/schemas/Money'
+        ratePerKm:
+          $ref: '#/components/schemas/Money'
+        minimumCharge:
+          $ref: '#/components/schemas/Money'
+        maxLoadKg:
+          type: integer
+          minimum: 1
+          example: 1000
+    PromoCode:
+      type: object
+      required:
+        - code
+        - discountType
+        - discountValue
+        - startsAt
+        - endsAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        code:
+          type: string
+          pattern: ^[A-Z0-9]{3,20}$
+          example: FIRST50
+        discountType:
+          type: string
+          enum:
+            - PERCENT
+            - FIXED
+            - FREE_ADDON
+        discountValue:
+          type: string
+          description: Percent (e.g. "20") or rand amount (e.g. "50.00").
+          example: '50.00'
+        freeAddOnType:
+          $ref: '#/components/schemas/AddOnType'
+        maxDiscount:
+          $ref: '#/components/schemas/Money'
+        minOrderAmount:
+          $ref: '#/components/schemas/Money'
+        firstOrderOnly:
+          type: boolean
+          default: false
+        allowedSpeedTiers:
+          type: array
+          items:
+            $ref: '#/components/schemas/SpeedTier'
+        allowedVehicleTypes:
+          type: array
+          items:
+            $ref: '#/components/schemas/VehicleType'
+        maxTotalUses:
+          type: integer
+          minimum: 1
+        maxUsesPerCustomer:
+          type: integer
+          minimum: 1
+          default: 1
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        active:
+          type: boolean
+          default: true
+        timesUsed:
+          type: integer
+          readOnly: true
+    RefundStatus:
+      type: string
+      enum:
+        - REQUESTED
+        - APPROVED
+        - REJECTED
+        - PAID
+    Refund:
+      type: object
+      required:
+        - id
+        - paymentId
+        - amount
+        - reason
+        - status
+      properties:
+        id:
+          type: string
+          format: uuid
+        paymentId:
+          type: string
+          format: uuid
+        bookingReference:
+          type: string
+          example: MRW-000123
+        amount:
+          $ref: '#/components/schemas/Money'
+        reason:
+          type: string
+        status:
+          $ref: '#/components/schemas/RefundStatus'
+        requestedBy:
+          type: string
+        approvedBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+  responses:
+    BadRequest:
+      description: Malformed request or field validation failed (VALIDATION_FAILED).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TooManyRequests:
+      description: Rate limit hit (RATE_LIMITED). Check the Retry-After header.
+      headers:
+        Retry-After:
+          description: Seconds to wait before trying again.
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: Missing, invalid or expired token (UNAUTHENTICATED, OTP_INVALID).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    InternalError:
+      description: Unexpected error (INTERNAL_ERROR). Quote the requestId to support.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    UnprocessableContent:
+      description: A business rule says no (e.g. PROMO_INVALID, ITEM_TOO_HEAVY, PIN_INCORRECT).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Does not exist, or belongs to someone else (NOT_FOUND).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Clashes with the current state (e.g. QUOTE_EXPIRED, JOB_ALREADY_TAKEN, INVALID_STATUS_TRANSITION).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: Logged in but not allowed (FORBIDDEN, ACCOUNT_SUSPENDED).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    StepOk:
+      description: Step recorded; the booking moved to its next status.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - bookingStatus
+              - at
+            properties:
+              bookingStatus:
+                $ref: '#/components/schemas/BookingStatus'
+              at:
+                type: string
+                format: date-time
+    DriverStatusChanged:
+      description: Driver status changed; the driver is notified and the change is audited.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - driverId
+              - status
+            properties:
+              driverId:
+                type: string
+                format: uuid
+              status:
+                $ref: '#/components/schemas/DriverStatus'
+  parameters:
+    DeviceId:
+      name: X-Device-Id
+      in: header
+      required: false
+      description: Stable ID of the phone, used for promo abuse checks (BR-25) and push notifications.
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    Size:
+      name: size
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Sort:
+      name: sort
+      in: query
+      required: false
+      description: field,asc or field,desc
+      schema:
+        type: string
+        default: createdAt,desc
+        example: createdAt,desc
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: A new UUID for each attempt. Sending the same key again within 24 hours returns the original response (BR-17).
+      schema:
+        type: string
+        format: uuid
+    BookingId:
+      name: bookingId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ChangeId:
+      name: changeId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    OfferId:
+      name: offerId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    DriverId:
+      name: driverId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid

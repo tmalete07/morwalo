@@ -1,0 +1,727 @@
+# Key admin website endpoints. Referenced from openapi.yaml as ./paths/admin.yaml#/<key>
+# Each operation lists the admin roles allowed (see BRD section 5).
+
+admin-dashboard:
+  get:
+    tags: [Admin]
+    summary: Today's jobs, active drivers, revenue and problems (all admins)
+    operationId: getDashboard
+    responses:
+      '200':
+        description: Dashboard figures for today.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, bookingsByStatus, activeDrivers, revenue, problems]
+              properties:
+                date:
+                  type: string
+                  format: date
+                bookingsByStatus:
+                  type: object
+                  additionalProperties:
+                    type: integer
+                  example:
+                    BOOKED: 12
+                    IN_TRANSIT: 5
+                    DELIVERED: 31
+                activeDrivers:
+                  type: integer
+                  example: 18
+                revenue:
+                  $ref: '../components/common.yaml#/Money'
+                problems:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, bookingReference]
+                    properties:
+                      type:
+                        type: string
+                        enum: [NO_DRIVER, PIN_LOCKED, PRICE_CHANGE_WAITING, CLAIM_OPEN, ROUTE_NOT_TAKEN]
+                      bookingReference:
+                        type: string
+                        example: MRW-000123
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+
+admin-bookings:
+  get:
+    tags: [Admin]
+    summary: Search bookings (SUPER, OPERATIONS, SUPPORT)
+    operationId: searchBookings
+    parameters:
+      - name: q
+        in: query
+        required: false
+        description: Booking reference, customer phone or name.
+        schema:
+          type: string
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '../components/common.yaml#/BookingStatus'
+      - name: date
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: driverId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - $ref: '../components/parameters.yaml#/Page'
+      - $ref: '../components/parameters.yaml#/Size'
+      - $ref: '../components/parameters.yaml#/Sort'
+    responses:
+      '200':
+        description: A page of bookings.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content, page]
+              properties:
+                content:
+                  type: array
+                  items:
+                    $ref: './bookings.yaml#/components/BookingSummary'
+                page:
+                  $ref: '../components/common.yaml#/PageMeta'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+
+admin-booking-assign:
+  post:
+    tags: [Admin]
+    summary: Assign or reassign a driver (SUPER, OPERATIONS)
+    operationId: assignDriver
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [driverId]
+            properties:
+              driverId:
+                type: string
+                format: uuid
+              reason:
+                type: string
+                maxLength: 200
+    responses:
+      '200':
+        description: Driver assigned; recorded in the audit log.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bookingStatus, driverId]
+              properties:
+                bookingStatus:
+                  $ref: '../components/common.yaml#/BookingStatus'
+                driverId:
+                  type: string
+                  format: uuid
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+admin-drivers:
+  get:
+    tags: [Admin]
+    summary: List drivers (SUPER, OPERATIONS)
+    operationId: listDrivers
+    parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '../components/common.yaml#/DriverStatus'
+      - name: documentsExpiringWithinDays
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          example: 30
+      - $ref: '../components/parameters.yaml#/Page'
+      - $ref: '../components/parameters.yaml#/Size'
+    responses:
+      '200':
+        description: A page of drivers.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content, page]
+              properties:
+                content:
+                  type: array
+                  items:
+                    $ref: '#/components/DriverSummary'
+                page:
+                  $ref: '../components/common.yaml#/PageMeta'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+
+admin-driver-approve:
+  post:
+    tags: [Admin]
+    summary: Approve a driver (SUPER, OPERATIONS)
+    operationId: approveDriver
+    parameters:
+      - $ref: '#/components/DriverId'
+    responses:
+      '200':
+        $ref: '#/components/DriverStatusChanged'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+admin-driver-reject:
+  post:
+    tags: [Admin]
+    summary: Reject a driver with a reason - can reapply after 30 days (SUPER, OPERATIONS)
+    operationId: rejectDriver
+    parameters:
+      - $ref: '#/components/DriverId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/ReasonRequest'
+    responses:
+      '200':
+        $ref: '#/components/DriverStatusChanged'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+admin-driver-suspend:
+  post:
+    tags: [Admin]
+    summary: Suspend a driver with a reason (SUPER, OPERATIONS)
+    operationId: suspendDriver
+    parameters:
+      - $ref: '#/components/DriverId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/ReasonRequest'
+    responses:
+      '200':
+        $ref: '#/components/DriverStatusChanged'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+admin-pricing:
+  get:
+    tags: [Admin]
+    summary: All pricing settings (all admins)
+    operationId: getPricing
+    responses:
+      '200':
+        description: Current pricing settings.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vehicleRates, weightBands, speedTiers, addOnPrices]
+              properties:
+                vehicleRates:
+                  type: array
+                  items:
+                    $ref: '#/components/VehicleRate'
+                weightBands:
+                  type: array
+                  items:
+                    type: object
+                    required: [fromKg, toKg, fee]
+                    properties:
+                      fromKg:
+                        type: number
+                      toKg:
+                        type: number
+                      fee:
+                        $ref: '../components/common.yaml#/Money'
+                speedTiers:
+                  type: array
+                  items:
+                    type: object
+                    required: [code, multiplier]
+                    properties:
+                      code:
+                        $ref: '../components/common.yaml#/SpeedTier'
+                      multiplier:
+                        type: number
+                        example: 0.75
+                addOnPrices:
+                  type: object
+                  additionalProperties:
+                    $ref: '../components/common.yaml#/Money'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+
+admin-vehicle-rate:
+  put:
+    tags: [Admin]
+    summary: Change a vehicle rate - new quotes only (SUPER only)
+    description: Existing quotes and bookings keep their locked price (BR-16). Recorded in the audit log.
+    operationId: updateVehicleRate
+    parameters:
+      - name: vehicleType
+        in: path
+        required: true
+        schema:
+          $ref: '../components/common.yaml#/VehicleType'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/VehicleRate'
+    responses:
+      '200':
+        description: Updated.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/VehicleRate'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+
+admin-promo-codes:
+  get:
+    tags: [Admin]
+    summary: List promo codes (SUPER)
+    operationId: listPromoCodes
+    parameters:
+      - name: active
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - $ref: '../components/parameters.yaml#/Page'
+      - $ref: '../components/parameters.yaml#/Size'
+    responses:
+      '200':
+        description: A page of promo codes.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content, page]
+              properties:
+                content:
+                  type: array
+                  items:
+                    $ref: '#/components/PromoCode'
+                page:
+                  $ref: '../components/common.yaml#/PageMeta'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+  post:
+    tags: [Admin]
+    summary: Create a promo code (SUPER)
+    operationId: createPromoCode
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/PromoCode'
+    responses:
+      '201':
+        description: Created.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/PromoCode'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+admin-refunds:
+  get:
+    tags: [Admin]
+    summary: List refunds, e.g. waiting for approval (SUPER, FINANCE)
+    operationId: listRefunds
+    parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/RefundStatus'
+      - $ref: '../components/parameters.yaml#/Page'
+      - $ref: '../components/parameters.yaml#/Size'
+    responses:
+      '200':
+        description: A page of refunds.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content, page]
+              properties:
+                content:
+                  type: array
+                  items:
+                    $ref: '#/components/Refund'
+                page:
+                  $ref: '../components/common.yaml#/PageMeta'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+  post:
+    tags: [Admin]
+    summary: Request a refund (SUPER, SUPPORT)
+    operationId: requestRefund
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [paymentId, amount, reason]
+            properties:
+              paymentId:
+                type: string
+                format: uuid
+              amount:
+                $ref: '../components/common.yaml#/Money'
+              reason:
+                type: string
+                maxLength: 300
+    responses:
+      '201':
+        description: Refund requested; waiting for Finance.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/Refund'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+      '422':
+        $ref: '../components/responses.yaml#/UnprocessableContent'
+
+admin-refund-approve:
+  post:
+    tags: [Admin]
+    summary: Approve a refund and send it to the payment provider (SUPER, FINANCE)
+    operationId: approveRefund
+    parameters:
+      - name: refundId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    responses:
+      '200':
+        description: Approved and sent.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/Refund'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+admin-audit-log:
+  get:
+    tags: [Admin]
+    summary: Who changed what and when (SUPER)
+    operationId: getAuditLog
+    parameters:
+      - name: action
+        in: query
+        required: false
+        schema:
+          type: string
+          example: PRICE_CHANGED
+      - name: actorId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - $ref: '../components/parameters.yaml#/Page'
+      - $ref: '../components/parameters.yaml#/Size'
+    responses:
+      '200':
+        description: A page of audit entries, newest first.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content, page]
+              properties:
+                content:
+                  type: array
+                  items:
+                    type: object
+                    required: [action, actor, at]
+                    properties:
+                      action:
+                        type: string
+                        example: PRICE_CHANGED
+                      actor:
+                        type: string
+                        example: Super admin
+                      entityType:
+                        type: string
+                        example: VEHICLE_RATE
+                      entityId:
+                        type: string
+                      oldValue:
+                        type: object
+                      newValue:
+                        type: object
+                      at:
+                        type: string
+                        format: date-time
+                page:
+                  $ref: '../components/common.yaml#/PageMeta'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+
+components:
+  DriverId:
+    name: driverId
+    in: path
+    required: true
+    schema:
+      type: string
+      format: uuid
+
+  ReasonRequest:
+    type: object
+    required: [reason]
+    properties:
+      reason:
+        type: string
+        minLength: 5
+        maxLength: 300
+        example: Roadworthy certificate has expired
+
+  DriverStatusChanged:
+    description: Driver status changed; the driver is notified and the change is audited.
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [driverId, status]
+          properties:
+            driverId:
+              type: string
+              format: uuid
+            status:
+              $ref: '../components/common.yaml#/DriverStatus'
+
+  DriverSummary:
+    type: object
+    required: [id, fullName, status]
+    properties:
+      id:
+        type: string
+        format: uuid
+      fullName:
+        type: string
+        example: Sipho N.
+      status:
+        $ref: '../components/common.yaml#/DriverStatus'
+      online:
+        type: boolean
+      rating:
+        type: [number, 'null']
+      vehicleTypes:
+        type: array
+        items:
+          $ref: '../components/common.yaml#/VehicleType'
+      nextDocumentExpiry:
+        type: string
+        format: date
+
+  VehicleRate:
+    type: object
+    required: [baseFee, ratePerKm, minimumCharge, maxLoadKg]
+    properties:
+      vehicleType:
+        $ref: '../components/common.yaml#/VehicleType'
+      baseFee:
+        $ref: '../components/common.yaml#/Money'
+      ratePerKm:
+        $ref: '../components/common.yaml#/Money'
+      minimumCharge:
+        $ref: '../components/common.yaml#/Money'
+      maxLoadKg:
+        type: integer
+        minimum: 1
+        example: 1000
+
+  PromoCode:
+    type: object
+    required: [code, discountType, discountValue, startsAt, endsAt]
+    properties:
+      id:
+        type: string
+        format: uuid
+        readOnly: true
+      code:
+        type: string
+        pattern: '^[A-Z0-9]{3,20}$'
+        example: FIRST50
+      discountType:
+        type: string
+        enum: [PERCENT, FIXED, FREE_ADDON]
+      discountValue:
+        type: string
+        description: Percent (e.g. "20") or rand amount (e.g. "50.00").
+        example: '50.00'
+      freeAddOnType:
+        $ref: '../components/common.yaml#/AddOnType'
+      maxDiscount:
+        $ref: '../components/common.yaml#/Money'
+      minOrderAmount:
+        $ref: '../components/common.yaml#/Money'
+      firstOrderOnly:
+        type: boolean
+        default: false
+      allowedSpeedTiers:
+        type: array
+        items:
+          $ref: '../components/common.yaml#/SpeedTier'
+      allowedVehicleTypes:
+        type: array
+        items:
+          $ref: '../components/common.yaml#/VehicleType'
+      maxTotalUses:
+        type: integer
+        minimum: 1
+      maxUsesPerCustomer:
+        type: integer
+        minimum: 1
+        default: 1
+      startsAt:
+        type: string
+        format: date-time
+      endsAt:
+        type: string
+        format: date-time
+      active:
+        type: boolean
+        default: true
+      timesUsed:
+        type: integer
+        readOnly: true
+
+  RefundStatus:
+    type: string
+    enum: [REQUESTED, APPROVED, REJECTED, PAID]
+
+  Refund:
+    type: object
+    required: [id, paymentId, amount, reason, status]
+    properties:
+      id:
+        type: string
+        format: uuid
+      paymentId:
+        type: string
+        format: uuid
+      bookingReference:
+        type: string
+        example: MRW-000123
+      amount:
+        $ref: '../components/common.yaml#/Money'
+      reason:
+        type: string
+      status:
+        $ref: '#/components/RefundStatus'
+      requestedBy:
+        type: string
+      approvedBy:
+        type: string
+      createdAt:
+        type: string
+        format: date-time
