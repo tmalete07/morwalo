@@ -1,0 +1,730 @@
+# Driver app: availability, offers, job steps and earnings.
+# Referenced from openapi.yaml as ./paths/driver.yaml#/<key>
+# Every operation needs a DRIVER token. Job steps follow diagram 09 (booking status).
+
+driver-online:
+  post:
+    tags: [Driver jobs]
+    summary: Go online (approved drivers only)
+    operationId: goOnline
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [location]
+            properties:
+              location:
+                $ref: '../components/common.yaml#/GeoPoint'
+    responses:
+      '204':
+        description: Online; Express offers can now arrive.
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+
+driver-offline:
+  post:
+    tags: [Driver jobs]
+    summary: Go offline (not while on a job)
+    operationId: goOffline
+    responses:
+      '204':
+        description: Offline.
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+driver-offers:
+  get:
+    tags: [Driver jobs]
+    summary: Open job and route offers for me
+    operationId: listMyOffers
+    responses:
+      '200':
+        description: Offers that have not expired.
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/Offer'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+
+driver-offer-accept:
+  post:
+    tags: [Driver jobs]
+    summary: Accept an offer - the first driver to accept wins
+    operationId: acceptOffer
+    parameters:
+      - $ref: '#/components/OfferId'
+    responses:
+      '200':
+        description: Accepted. The job or route is now mine.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [offerId, status]
+              properties:
+                offerId:
+                  type: string
+                  format: uuid
+                status:
+                  type: string
+                  enum: [ACCEPTED]
+                bookingId:
+                  type: string
+                  format: uuid
+                  description: Present for an Express job.
+                route:
+                  $ref: '#/components/RouteSummary'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+driver-offer-decline:
+  post:
+    tags: [Driver jobs]
+    summary: Decline an offer (no penalty for customers rated below 3.5, BR-35)
+    operationId: declineOffer
+    parameters:
+      - $ref: '#/components/OfferId'
+    requestBody:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              reason:
+                type: string
+                enum: [TOO_FAR, LOW_CUSTOMER_RATING, VEHICLE_FULL, OTHER]
+    responses:
+      '204':
+        description: Declined.
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+driver-jobs:
+  get:
+    tags: [Driver jobs]
+    summary: My current and upcoming jobs
+    operationId: listMyJobs
+    parameters:
+      - name: date
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+    responses:
+      '200':
+        description: Jobs in stop order.
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/Job'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+
+driver-job:
+  get:
+    tags: [Driver jobs]
+    summary: Job details - addresses, items, add-ons, customer first name
+    operationId: getMyJob
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    responses:
+      '200':
+        description: The job.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/Job'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+
+job-start:
+  post:
+    tags: [Driver jobs]
+    summary: Start trip (DRIVER_ASSIGNED to EN_ROUTE_TO_PICKUP)
+    operationId: startJob
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    responses:
+      '200':
+        $ref: '#/components/StepOk'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+job-arrived-pickup:
+  post:
+    tags: [Driver jobs]
+    summary: Arrived at pickup - the waiting timer starts (BR-13)
+    operationId: arrivedAtPickup
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    responses:
+      '200':
+        $ref: '#/components/StepOk'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+job-photos:
+  post:
+    tags: [Driver jobs]
+    summary: Upload a proof photo (may be sent later from the offline queue)
+    operationId: uploadJobPhoto
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    requestBody:
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            type: object
+            required: [file, stage, takenAt]
+            properties:
+              file:
+                type: string
+                format: binary
+                description: JPEG, max 5 MB.
+              stage:
+                type: string
+                enum: [PICKUP, DELIVERY, MISMATCH, REFUSAL, FAILED]
+              takenAt:
+                type: string
+                format: date-time
+                description: Time on the phone when the photo was taken.
+              lat:
+                type: number
+              lng:
+                type: number
+    responses:
+      '201':
+        description: Photo stored.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [photoId]
+              properties:
+                photoId:
+                  type: string
+                  example: ph_01
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+
+job-pickup:
+  post:
+    tags: [Driver jobs]
+    summary: Confirm pickup - items match (to PICKED_UP)
+    operationId: confirmPickup
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/PhotoRefs'
+    responses:
+      '200':
+        $ref: '#/components/StepOk'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+job-mismatch:
+  post:
+    tags: [Driver jobs]
+    summary: Report the real items - a new price goes to the customer (BR-27)
+    operationId: reportMismatch
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason, items, photoIds]
+            properties:
+              reason:
+                type: string
+                example: Customer added a microwave
+              items:
+                type: array
+                minItems: 1
+                items:
+                  $ref: './quotes.yaml#/components/ItemInput'
+              photoIds:
+                type: array
+                minItems: 1
+                items:
+                  type: string
+    responses:
+      '201':
+        description: Price change created; waiting for the customer.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [priceChangeId, bookingStatus, oldTotal, newTotal, difference, customerMustRespondBy]
+              properties:
+                priceChangeId:
+                  type: string
+                  format: uuid
+                bookingStatus:
+                  $ref: '../components/common.yaml#/BookingStatus'
+                chargeableWeightKg:
+                  type: number
+                oldTotal:
+                  $ref: '../components/common.yaml#/Money'
+                newTotal:
+                  $ref: '../components/common.yaml#/Money'
+                difference:
+                  $ref: '../components/common.yaml#/Money'
+                customerMustRespondBy:
+                  type: string
+                  format: date-time
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+      '422':
+        $ref: '../components/responses.yaml#/UnprocessableContent'
+
+job-refuse:
+  post:
+    tags: [Driver jobs]
+    summary: Refuse a prohibited item (to REFUSED, R100 call-out fee, BR-28)
+    operationId: refuseItem
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason, photoIds]
+            properties:
+              reason:
+                type: string
+                enum: [LIVING_THING, FLAMMABLE, FIREARM, ILLEGAL_GOODS, VALUABLES, PERISHABLE_FOOD, LEAKING_OR_UNPACKED, OTHER]
+              note:
+                type: string
+                maxLength: 300
+              photoIds:
+                type: array
+                minItems: 1
+                items:
+                  type: string
+    responses:
+      '200':
+        $ref: '#/components/StepOk'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+job-in-transit:
+  post:
+    tags: [Driver jobs]
+    summary: Left pickup (to IN_TRANSIT)
+    operationId: markInTransit
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    responses:
+      '200':
+        $ref: '#/components/StepOk'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+job-arrived-dropoff:
+  post:
+    tags: [Driver jobs]
+    summary: Arrived at drop-off - the 15-minute wait starts
+    operationId: arrivedAtDropoff
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    responses:
+      '200':
+        $ref: '#/components/StepOk'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+job-deliver:
+  post:
+    tags: [Driver jobs]
+    summary: Confirm delivery with the receiver's PIN and photos (to DELIVERED, BR-31)
+    operationId: confirmDelivery
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [pin, photoIds]
+            properties:
+              pin:
+                type: string
+                pattern: '^\d{4}$'
+                example: '4826'
+              photoIds:
+                type: array
+                minItems: 1
+                items:
+                  type: string
+    responses:
+      '200':
+        description: Delivered; earnings recorded.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bookingStatus, deliveredAt, earnings]
+              properties:
+                bookingStatus:
+                  $ref: '../components/common.yaml#/BookingStatus'
+                deliveredAt:
+                  type: string
+                  format: date-time
+                earnings:
+                  type: object
+                  required: [total]
+                  properties:
+                    deliveryShare:
+                      $ref: '../components/common.yaml#/Money'
+                    helperShare:
+                      $ref: '../components/common.yaml#/Money'
+                    addOnShare:
+                      $ref: '../components/common.yaml#/Money'
+                    total:
+                      $ref: '../components/common.yaml#/Money'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+      '422':
+        $ref: '../components/responses.yaml#/UnprocessableContent'
+      '423':
+        description: PIN locked after 3 wrong attempts (PIN_LOCKED). Operations has been alerted.
+        content:
+          application/problem+json:
+            schema:
+              $ref: '../components/common.yaml#/Problem'
+
+job-failed:
+  post:
+    tags: [Driver jobs]
+    summary: Record a failed delivery (to FAILED_DELIVERY, BR-30)
+    operationId: recordFailedDelivery
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason, photoIds]
+            properties:
+              reason:
+                type: string
+                enum: [RECEIVER_ABSENT, WRONG_ADDRESS, ACCESS_DENIED, PIN_LOCKED, OTHER]
+              note:
+                type: string
+                maxLength: 300
+              photoIds:
+                type: array
+                minItems: 1
+                items:
+                  type: string
+    responses:
+      '200':
+        $ref: '#/components/StepOk'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+job-rate-customer:
+  post:
+    tags: [Driver jobs]
+    summary: Rate the customer with reasons (BR-33)
+    operationId: rateCustomer
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [score]
+            properties:
+              score:
+                type: integer
+                minimum: 1
+                maximum: 5
+              reasons:
+                type: array
+                items:
+                  type: string
+                  enum: [NOT_READY, ITEMS_MISDECLARED, RUDE_OR_UNSAFE, UNSAFE_LOCATION]
+              comment:
+                type: string
+                maxLength: 500
+    responses:
+      '201':
+        description: Rating saved.
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+driver-earnings:
+  get:
+    tags: [Driver jobs]
+    summary: My earnings per job, including tips
+    operationId: listMyEarnings
+    parameters:
+      - name: from
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+    responses:
+      '200':
+        description: Earnings in the date range.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [total, lines]
+              properties:
+                total:
+                  $ref: '../components/common.yaml#/Money'
+                lines:
+                  type: array
+                  items:
+                    type: object
+                    required: [bookingReference, type, amount]
+                    properties:
+                      bookingReference:
+                        type: string
+                        example: MRW-000123
+                      type:
+                        type: string
+                        enum: [DELIVERY_SHARE, HELPER, ADDON, TIP]
+                      amount:
+                        $ref: '../components/common.yaml#/Money'
+                      paidOut:
+                        type: boolean
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+
+components:
+  OfferId:
+    name: offerId
+    in: path
+    required: true
+    schema:
+      type: string
+      format: uuid
+
+  StepOk:
+    description: Step recorded; the booking moved to its next status.
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [bookingStatus, at]
+          properties:
+            bookingStatus:
+              $ref: '../components/common.yaml#/BookingStatus'
+            at:
+              type: string
+              format: date-time
+
+  PhotoRefs:
+    type: object
+    required: [photoIds]
+    properties:
+      photoIds:
+        type: array
+        minItems: 1
+        items:
+          type: string
+        example: [ph_01, ph_02]
+
+  RouteSummary:
+    type: object
+    required: [id, date, stops, payout]
+    properties:
+      id:
+        type: string
+        format: uuid
+      date:
+        type: string
+        format: date
+      stops:
+        type: integer
+        example: 4
+      distanceKm:
+        type: number
+        example: 61.5
+      payout:
+        $ref: '../components/common.yaml#/Money'
+
+  Offer:
+    type: object
+    required: [id, kind, expiresAt, payout]
+    properties:
+      id:
+        type: string
+        format: uuid
+      kind:
+        type: string
+        enum: [EXPRESS_JOB, ROUTE]
+      expiresAt:
+        type: string
+        format: date-time
+      payout:
+        $ref: '../components/common.yaml#/Money'
+      distanceToPickupKm:
+        type: number
+        example: 4.2
+      vehicleType:
+        $ref: '../components/common.yaml#/VehicleType'
+      itemsSummary:
+        type: string
+        example: 1 single-door fridge (90 kg), 1 helper
+      customerRating:
+        type: [number, 'null']
+        description: Null means a New customer (fewer than 5 rated jobs).
+      route:
+        $ref: '#/components/RouteSummary'
+
+  Job:
+    type: object
+    required: [bookingId, reference, status, pickup, dropoff, items]
+    properties:
+      bookingId:
+        type: string
+        format: uuid
+      reference:
+        type: string
+        example: MRW-000123
+      status:
+        $ref: '../components/common.yaml#/BookingStatus'
+      stopOrder:
+        type: integer
+        description: Position in the route, if part of one.
+      customerFirstName:
+        type: string
+        example: Lerato
+      pickup:
+        $ref: '../components/common.yaml#/Address'
+      dropoff:
+        $ref: '../components/common.yaml#/Address'
+      items:
+        type: array
+        items:
+          type: object
+          properties:
+            description:
+              type: string
+            quantity:
+              type: integer
+            weightKg:
+              type: number
+            handlingNote:
+              type: string
+      addOns:
+        type: array
+        items:
+          type: object
+          properties:
+            type:
+              $ref: '../components/common.yaml#/AddOnType'
+            quantity:
+              type: integer
+      payout:
+        $ref: '../components/common.yaml#/Money'

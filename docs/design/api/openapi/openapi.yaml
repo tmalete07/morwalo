@@ -97,6 +97,45 @@ paths:
   /webhooks/payments:
     $ref: './paths/bookings.yaml#/payments-webhook'
 
+  /driver/online:
+    $ref: './paths/driver.yaml#/driver-online'
+  /driver/offline:
+    $ref: './paths/driver.yaml#/driver-offline'
+  /driver/offers:
+    $ref: './paths/driver.yaml#/driver-offers'
+  /driver/offers/{offerId}/accept:
+    $ref: './paths/driver.yaml#/driver-offer-accept'
+  /driver/offers/{offerId}/decline:
+    $ref: './paths/driver.yaml#/driver-offer-decline'
+  /driver/jobs:
+    $ref: './paths/driver.yaml#/driver-jobs'
+  /driver/jobs/{bookingId}:
+    $ref: './paths/driver.yaml#/driver-job'
+  /driver/jobs/{bookingId}/start:
+    $ref: './paths/driver.yaml#/job-start'
+  /driver/jobs/{bookingId}/arrived-pickup:
+    $ref: './paths/driver.yaml#/job-arrived-pickup'
+  /driver/jobs/{bookingId}/photos:
+    $ref: './paths/driver.yaml#/job-photos'
+  /driver/jobs/{bookingId}/pickup:
+    $ref: './paths/driver.yaml#/job-pickup'
+  /driver/jobs/{bookingId}/mismatch:
+    $ref: './paths/driver.yaml#/job-mismatch'
+  /driver/jobs/{bookingId}/refuse:
+    $ref: './paths/driver.yaml#/job-refuse'
+  /driver/jobs/{bookingId}/in-transit:
+    $ref: './paths/driver.yaml#/job-in-transit'
+  /driver/jobs/{bookingId}/arrived-dropoff:
+    $ref: './paths/driver.yaml#/job-arrived-dropoff'
+  /driver/jobs/{bookingId}/deliver:
+    $ref: './paths/driver.yaml#/job-deliver'
+  /driver/jobs/{bookingId}/failed:
+    $ref: './paths/driver.yaml#/job-failed'
+  /driver/jobs/{bookingId}/rating:
+    $ref: './paths/driver.yaml#/job-rate-customer'
+  /driver/earnings:
+    $ref: './paths/driver.yaml#/driver-earnings'
+
 components:
   securitySchemes:
     bearerAuth:
