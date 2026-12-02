@@ -1,0 +1,189 @@
+# Shared schemas used across the Morwalo API.
+# Referenced from other files as ../components/common.yaml#/<Name>
+
+Money:
+  type: object
+  description: An amount in rand. The amount is a string with 2 decimals so it is never rounded like a float.
+  required: [amount, currency]
+  properties:
+    amount:
+      type: string
+      pattern: '^-?\d+\.\d{2}$'
+      example: '775.00'
+    currency:
+      type: string
+      enum: [ZAR]
+      example: ZAR
+
+GeoPoint:
+  type: object
+  required: [lat, lng]
+  properties:
+    lat:
+      type: number
+      minimum: -90
+      maximum: 90
+      example: -26.2541
+    lng:
+      type: number
+      minimum: -180
+      maximum: 180
+      example: 28.4425
+
+Address:
+  type: object
+  required: [address, location]
+  properties:
+    address:
+      type: string
+      minLength: 1
+      example: 12 Main Reef Rd, Springs
+    location:
+      $ref: '#/GeoPoint'
+    floor:
+      type: integer
+      minimum: 0
+      default: 0
+    hasLift:
+      type: boolean
+      default: false
+
+PageMeta:
+  type: object
+  required: [number, size, totalElements, totalPages]
+  properties:
+    number:
+      type: integer
+      minimum: 0
+    size:
+      type: integer
+      minimum: 1
+      maximum: 100
+    totalElements:
+      type: integer
+      minimum: 0
+    totalPages:
+      type: integer
+      minimum: 0
+
+FieldError:
+  type: object
+  required: [field, message]
+  properties:
+    field:
+      type: string
+      example: items[0].weightKg
+    message:
+      type: string
+      example: must be greater than 0
+
+Problem:
+  type: object
+  description: Error response based on RFC 9457 Problem Details, plus a Morwalo error code.
+  required: [type, title, status, code, requestId]
+  properties:
+    type:
+      type: string
+      format: uri
+      example: https://morwalo.co.za/errors/promo-invalid
+    title:
+      type: string
+      example: Promo code can't be used
+    status:
+      type: integer
+      example: 422
+    code:
+      $ref: '#/ErrorCode'
+    detail:
+      type: string
+      example: This code is for first orders only.
+    reason:
+      type: string
+      description: Extra reason for some codes, e.g. PROMO_INVALID.
+      example: FIRST_ORDER_ONLY
+    attemptsLeft:
+      type: integer
+      description: Only for PIN_INCORRECT.
+      minimum: 0
+    instance:
+      type: string
+      example: /api/v1/promotions/validate
+    requestId:
+      type: string
+      format: uuid
+    errors:
+      type: array
+      items:
+        $ref: '#/FieldError'
+
+ErrorCode:
+  type: string
+  enum:
+    - VALIDATION_FAILED
+    - UNAUTHENTICATED
+    - OTP_INVALID
+    - FORBIDDEN
+    - ACCOUNT_SUSPENDED
+    - NOT_FOUND
+    - QUOTE_EXPIRED
+    - INVALID_STATUS_TRANSITION
+    - JOB_ALREADY_TAKEN
+    - CANCELLATION_NOT_ALLOWED
+    - IDEMPOTENCY_KEY_REUSED
+    - OUTSIDE_SERVICE_AREA
+    - PROHIBITED_ITEM
+    - ITEM_TOO_HEAVY
+    - PROMO_INVALID
+    - TIP_TOO_LARGE
+    - TIP_WINDOW_CLOSED
+    - CLAIM_WINDOW_CLOSED
+    - REAPPLY_TOO_SOON
+    - PIN_INCORRECT
+    - PIN_LOCKED
+    - RATE_LIMITED
+    - PAYMENT_PROVIDER_ERROR
+    - MAPS_UNAVAILABLE
+    - INTERNAL_ERROR
+
+UserType:
+  type: string
+  enum: [CUSTOMER, DRIVER, ADMIN]
+
+AdminRole:
+  type: string
+  enum: [SUPER_ADMIN, OPERATIONS, SUPPORT, FINANCE]
+
+SpeedTier:
+  type: string
+  enum: [EXPRESS, STANDARD, SAVER]
+
+VehicleType:
+  type: string
+  enum: [PANEL_VAN, MINI_TRUCK]
+
+AddOnType:
+  type: string
+  enum: [HELPER, STAIRS, PACKING, WAITING, EXTRA_COVER, SUNDAY_EXPRESS]
+
+BookingStatus:
+  type: string
+  enum:
+    - QUOTE
+    - PENDING_PAYMENT
+    - BOOKED
+    - DRIVER_ASSIGNED
+    - EN_ROUTE_TO_PICKUP
+    - ARRIVED_AT_PICKUP
+    - AWAITING_PRICE_APPROVAL
+    - REFUSED
+    - PICKED_UP
+    - IN_TRANSIT
+    - ARRIVED_AT_DROPOFF
+    - DELIVERED
+    - FAILED_DELIVERY
+    - RETURNED
+    - CANCELLED
+
+DriverStatus:
+  type: string
+  enum: [APPLIED, UNDER_REVIEW, APPROVED, REJECTED, SUSPENDED, DEACTIVATED]

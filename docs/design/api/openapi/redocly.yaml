@@ -1,0 +1,8 @@
+extends:
+  - recommended
+
+rules:
+  # Local server is intentional until the demo host is chosen.
+  no-server-example.com: off
+  # Morwalo is proprietary, so there is no open-source licence URL or SPDX id.
+  info-license-strict: off

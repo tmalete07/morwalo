@@ -1,0 +1,206 @@
+# Authentication endpoints. Referenced from openapi.yaml as ./paths/auth.yaml#/<key>
+
+otp-request:
+  post:
+    tags: [Auth]
+    summary: Send a one-time PIN to a phone number
+    operationId: requestOtp
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [phone]
+            properties:
+              phone:
+                type: string
+                pattern: '^\+27\d{9}$'
+                example: '+27821234567'
+    responses:
+      '204':
+        description: OTP sent (prototype - always 123456, no SMS).
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '429':
+        $ref: '../components/responses.yaml#/TooManyRequests'
+
+otp-verify:
+  post:
+    tags: [Auth]
+    summary: Check the OTP and log in (creates the account on first login)
+    operationId: verifyOtp
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [phone, code]
+            properties:
+              phone:
+                type: string
+                pattern: '^\+27\d{9}$'
+                example: '+27821234567'
+              code:
+                type: string
+                pattern: '^\d{6}$'
+                example: '123456'
+    responses:
+      '200':
+        description: Logged in.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/TokenResponse'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '429':
+        $ref: '../components/responses.yaml#/TooManyRequests'
+
+refresh:
+  post:
+    tags: [Auth]
+    summary: Swap a refresh token for new tokens
+    operationId: refreshTokens
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [refreshToken]
+            properties:
+              refreshToken:
+                type: string
+    responses:
+      '200':
+        description: New tokens. The old refresh token can no longer be used.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/TokenResponse'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+
+logout:
+  post:
+    tags: [Auth]
+    summary: Log out (revoke the refresh token)
+    operationId: logout
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [refreshToken]
+            properties:
+              refreshToken:
+                type: string
+    responses:
+      '204':
+        description: Logged out.
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+
+admin-login:
+  post:
+    tags: [Auth]
+    summary: Admin step 1 - email and password, then an OTP is sent
+    operationId: adminLogin
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [email, password]
+            properties:
+              email:
+                type: string
+                format: email
+              password:
+                type: string
+                format: password
+                minLength: 12
+    responses:
+      '204':
+        description: Password correct, OTP sent.
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '429':
+        $ref: '../components/responses.yaml#/TooManyRequests'
+
+admin-login-verify:
+  post:
+    tags: [Auth]
+    summary: Admin step 2 - check the OTP and log in
+    operationId: adminLoginVerify
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [email, code]
+            properties:
+              email:
+                type: string
+                format: email
+              code:
+                type: string
+                pattern: '^\d{6}$'
+    responses:
+      '200':
+        description: Logged in.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/TokenResponse'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '429':
+        $ref: '../components/responses.yaml#/TooManyRequests'
+
+components:
+  TokenResponse:
+    type: object
+    required: [accessToken, accessTokenExpiresIn, refreshToken, user]
+    properties:
+      accessToken:
+        type: string
+        description: JWT, valid for 15 minutes.
+      accessTokenExpiresIn:
+        type: integer
+        description: Seconds until the access token expires.
+        example: 900
+      refreshToken:
+        type: string
+        description: Valid for 30 days, replaced on every use.
+      user:
+        type: object
+        required: [id, userType]
+        properties:
+          id:
+            type: string
+            format: uuid
+          fullName:
+            type: string
+            example: Lerato M.
+          userType:
+            $ref: '../components/common.yaml#/UserType'
+          roles:
+            type: array
+            description: Admin roles only.
+            items:
+              $ref: '../components/common.yaml#/AdminRole'
+          isNewAccount:
+            type: boolean

@@ -1,0 +1,63 @@
+# Standard error responses. Every error uses the Problem schema.
+# Referenced as ../components/responses.yaml#/<Name>
+
+BadRequest:
+  description: Malformed request or field validation failed (VALIDATION_FAILED).
+  content:
+    application/problem+json:
+      schema:
+        $ref: './common.yaml#/Problem'
+
+Unauthorized:
+  description: Missing, invalid or expired token (UNAUTHENTICATED, OTP_INVALID).
+  content:
+    application/problem+json:
+      schema:
+        $ref: './common.yaml#/Problem'
+
+Forbidden:
+  description: Logged in but not allowed (FORBIDDEN, ACCOUNT_SUSPENDED).
+  content:
+    application/problem+json:
+      schema:
+        $ref: './common.yaml#/Problem'
+
+NotFound:
+  description: Does not exist, or belongs to someone else (NOT_FOUND).
+  content:
+    application/problem+json:
+      schema:
+        $ref: './common.yaml#/Problem'
+
+Conflict:
+  description: Clashes with the current state (e.g. QUOTE_EXPIRED, JOB_ALREADY_TAKEN, INVALID_STATUS_TRANSITION).
+  content:
+    application/problem+json:
+      schema:
+        $ref: './common.yaml#/Problem'
+
+UnprocessableContent:
+  description: A business rule says no (e.g. PROMO_INVALID, ITEM_TOO_HEAVY, PIN_INCORRECT).
+  content:
+    application/problem+json:
+      schema:
+        $ref: './common.yaml#/Problem'
+
+TooManyRequests:
+  description: Rate limit hit (RATE_LIMITED). Check the Retry-After header.
+  headers:
+    Retry-After:
+      description: Seconds to wait before trying again.
+      schema:
+        type: integer
+  content:
+    application/problem+json:
+      schema:
+        $ref: './common.yaml#/Problem'
+
+InternalError:
+  description: Unexpected error (INTERNAL_ERROR). Quote the requestId to support.
+  content:
+    application/problem+json:
+      schema:
+        $ref: './common.yaml#/Problem'

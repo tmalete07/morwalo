@@ -1,0 +1,66 @@
+openapi: 3.1.0
+
+info:
+  title: Morwalo API
+  version: 0.1.0
+  summary: Courier platform for parcels and big items in Gauteng.
+  description: |
+    API for the Morwalo Customer app, Driver app and admin website.
+
+    - Conventions: see `docs/design/api/01-conventions.md`
+    - Full endpoint list: see `docs/design/api/02-endpoints.md`
+    - Examples: see `docs/design/api/03-examples.md`
+
+    This spec covers the core booking journey (design-first). Other endpoints
+    are added as they are built.
+  contact:
+    name: Tapiso Malete
+  license:
+    name: Proprietary - all rights reserved
+
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local (Docker Compose)
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Auth
+    description: OTP login for customers and drivers, password + OTP for admins
+  - name: Catalogue
+    description: Item catalogue and item rules
+  - name: Quotes
+    description: Pricing (BR-06 to BR-14)
+  - name: Promotions
+    description: Promo codes and spend discounts (BR-19 to BR-25)
+  - name: Bookings
+    description: Customer bookings, cancellations and price changes
+  - name: Driver jobs
+    description: Offers and job steps for drivers
+  - name: Admin
+    description: Admin website endpoints
+  - name: Webhooks
+    description: Calls from external services
+
+paths:
+  /auth/otp/request:
+    $ref: './paths/auth.yaml#/otp-request'
+  /auth/otp/verify:
+    $ref: './paths/auth.yaml#/otp-verify'
+  /auth/refresh:
+    $ref: './paths/auth.yaml#/refresh'
+  /auth/logout:
+    $ref: './paths/auth.yaml#/logout'
+  /auth/admin/login:
+    $ref: './paths/auth.yaml#/admin-login'
+  /auth/admin/login/verify:
+    $ref: './paths/auth.yaml#/admin-login-verify'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token from /auth/otp/verify or /auth/admin/login/verify.
