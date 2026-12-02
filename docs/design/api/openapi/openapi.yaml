@@ -70,6 +70,33 @@ paths:
   /promotions/validate:
     $ref: './paths/quotes.yaml#/promotions-validate'
 
+  /bookings:
+    $ref: './paths/bookings.yaml#/bookings'
+  /bookings/{bookingId}:
+    $ref: './paths/bookings.yaml#/booking-by-id'
+  /bookings/{bookingId}/pin:
+    $ref: './paths/bookings.yaml#/booking-pin'
+  /bookings/{bookingId}/cancellation-fee:
+    $ref: './paths/bookings.yaml#/booking-cancellation-fee'
+  /bookings/{bookingId}/cancel:
+    $ref: './paths/bookings.yaml#/booking-cancel'
+  /bookings/{bookingId}/price-changes/{changeId}/approve:
+    $ref: './paths/bookings.yaml#/price-change-approve'
+  /bookings/{bookingId}/price-changes/{changeId}/reject:
+    $ref: './paths/bookings.yaml#/price-change-reject'
+  /bookings/{bookingId}/failed-delivery-choice:
+    $ref: './paths/bookings.yaml#/failed-delivery-choice'
+  /bookings/{bookingId}/receipt:
+    $ref: './paths/bookings.yaml#/booking-receipt'
+  /bookings/{bookingId}/rating:
+    $ref: './paths/bookings.yaml#/booking-rating'
+  /bookings/{bookingId}/tip:
+    $ref: './paths/bookings.yaml#/booking-tip'
+  /public/track/{token}:
+    $ref: './paths/bookings.yaml#/public-track'
+  /webhooks/payments:
+    $ref: './paths/bookings.yaml#/payments-webhook'
+
 components:
   securitySchemes:
     bearerAuth:

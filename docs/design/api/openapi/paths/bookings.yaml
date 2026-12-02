@@ -1,0 +1,711 @@
+# Bookings, after-delivery actions, public tracking and the payment webhook.
+# Referenced from openapi.yaml as ./paths/bookings.yaml#/<key>
+
+bookings:
+  post:
+    tags: [Bookings]
+    summary: Create a booking from a quote and start payment
+    description: |
+      Creates the booking in PENDING_PAYMENT and returns a checkout URL from the payment provider.
+      The same Idempotency-Key always returns the same response (BR-17).
+    operationId: createBooking
+    parameters:
+      - $ref: '../components/parameters.yaml#/IdempotencyKey'
+      - $ref: '../components/parameters.yaml#/DeviceId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/CreateBookingRequest'
+    responses:
+      '201':
+        description: Booking created; open the checkout URL to pay.
+        headers:
+          Location:
+            description: URL of the new booking.
+            schema:
+              type: string
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/BookingCreated'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+      '422':
+        $ref: '../components/responses.yaml#/UnprocessableContent'
+      '502':
+        description: Payment provider unavailable (PAYMENT_PROVIDER_ERROR).
+        content:
+          application/problem+json:
+            schema:
+              $ref: '../components/common.yaml#/Problem'
+  get:
+    tags: [Bookings]
+    summary: List my bookings
+    operationId: listMyBookings
+    parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '../components/common.yaml#/BookingStatus'
+      - $ref: '../components/parameters.yaml#/Page'
+      - $ref: '../components/parameters.yaml#/Size'
+      - $ref: '../components/parameters.yaml#/Sort'
+    responses:
+      '200':
+        description: A page of bookings, newest first.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content, page]
+              properties:
+                content:
+                  type: array
+                  items:
+                    $ref: '#/components/BookingSummary'
+                page:
+                  $ref: '../components/common.yaml#/PageMeta'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+
+booking-by-id:
+  get:
+    tags: [Bookings]
+    summary: Booking details, timeline, driver and price
+    operationId: getBooking
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    responses:
+      '200':
+        description: The booking.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/Booking'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+
+booking-pin:
+  get:
+    tags: [Bookings]
+    summary: Show the delivery PIN (only to the booking's customer)
+    operationId: getDeliveryPin
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    responses:
+      '200':
+        description: The 4-digit PIN to share with the receiver.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pin]
+              properties:
+                pin:
+                  type: string
+                  pattern: '^\d{4}$'
+                  example: '4826'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+
+booking-cancellation-fee:
+  get:
+    tags: [Bookings]
+    summary: What cancelling now would cost (BR-29)
+    operationId: getCancellationFee
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    responses:
+      '200':
+        description: Fee and refund if cancelled now.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/CancellationFee'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+
+booking-cancel:
+  post:
+    tags: [Bookings]
+    summary: Cancel the booking; refund minus the fee
+    operationId: cancelBooking
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    requestBody:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              reason:
+                type: string
+                maxLength: 200
+                example: No longer needed
+    responses:
+      '200':
+        description: Cancelled.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/CancelResult'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+price-change-approve:
+  post:
+    tags: [Bookings]
+    summary: Approve a new price after a pickup mismatch and pay the difference (BR-27)
+    operationId: approvePriceChange
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+      - $ref: '#/components/ChangeId'
+      - $ref: '../components/parameters.yaml#/IdempotencyKey'
+    responses:
+      '200':
+        description: Approved. Pay the difference at the checkout URL if one is returned.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bookingStatus, newTotal, difference]
+              properties:
+                bookingStatus:
+                  $ref: '../components/common.yaml#/BookingStatus'
+                newTotal:
+                  $ref: '../components/common.yaml#/Money'
+                difference:
+                  $ref: '../components/common.yaml#/Money'
+                checkoutUrl:
+                  type: string
+                  format: uri
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+price-change-reject:
+  post:
+    tags: [Bookings]
+    summary: Reject the new price (cancels with the arrived-at-pickup fee)
+    operationId: rejectPriceChange
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+      - $ref: '#/components/ChangeId'
+    responses:
+      '200':
+        description: Rejected and cancelled.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/CancelResult'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+failed-delivery-choice:
+  post:
+    tags: [Bookings]
+    summary: Choose return or rebook after a failed delivery (BR-30)
+    operationId: chooseFailedDeliveryOption
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [choice]
+            properties:
+              choice:
+                type: string
+                enum: [RETURN, REBOOK]
+              rebookDate:
+                type: string
+                format: date
+                description: Required when choice is REBOOK.
+    responses:
+      '200':
+        description: Choice recorded; any extra charge is shown.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bookingStatus, extraCharge]
+              properties:
+                bookingStatus:
+                  $ref: '../components/common.yaml#/BookingStatus'
+                extraCharge:
+                  $ref: '../components/common.yaml#/Money'
+                newBookingId:
+                  type: string
+                  format: uuid
+                checkoutUrl:
+                  type: string
+                  format: uri
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+booking-receipt:
+  get:
+    tags: [Bookings]
+    summary: Download the PDF receipt
+    operationId: downloadReceipt
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    responses:
+      '200':
+        description: The receipt.
+        content:
+          application/pdf:
+            schema:
+              type: string
+              format: binary
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+
+booking-rating:
+  post:
+    tags: [Bookings]
+    summary: Rate the driver (BR-33)
+    operationId: rateDriver
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/RatingRequest'
+    responses:
+      '201':
+        description: Rating saved.
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+
+booking-tip:
+  post:
+    tags: [Bookings]
+    summary: Tip the driver - max R500, within 24 hours of delivery (BR-26)
+    operationId: tipDriver
+    parameters:
+      - $ref: '../components/parameters.yaml#/BookingId'
+      - $ref: '../components/parameters.yaml#/IdempotencyKey'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [amount]
+            properties:
+              amount:
+                $ref: '../components/common.yaml#/Money'
+    responses:
+      '201':
+        description: Tip started; open the checkout URL to pay.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [checkoutUrl]
+              properties:
+                checkoutUrl:
+                  type: string
+                  format: uri
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '409':
+        $ref: '../components/responses.yaml#/Conflict'
+      '422':
+        $ref: '../components/responses.yaml#/UnprocessableContent'
+
+public-track:
+  get:
+    tags: [Bookings]
+    summary: Receiver tracking link (no login)
+    description: The token is a long random value sent by SMS, valid until 24 hours after delivery.
+    operationId: trackByToken
+    security: []
+    parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 32
+    responses:
+      '200':
+        description: Limited tracking view for the receiver.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/TrackingView'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '429':
+        $ref: '../components/responses.yaml#/TooManyRequests'
+
+payments-webhook:
+  post:
+    tags: [Webhooks]
+    summary: Payment and refund results from the payment provider
+    description: |
+      Signature-checked with the provider's secret. Each eventId is processed once;
+      repeats return 202 and are ignored.
+    operationId: receivePaymentWebhook
+    security: []
+    parameters:
+      - name: X-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/PaymentWebhookEvent'
+    responses:
+      '202':
+        description: Accepted for processing.
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+
+components:
+  ChangeId:
+    name: changeId
+    in: path
+    required: true
+    schema:
+      type: string
+      format: uuid
+
+  CreateBookingRequest:
+    type: object
+    required: [quoteId, speedTier, scheduledDate, receiver, acceptedItemRules]
+    properties:
+      quoteId:
+        type: string
+        format: uuid
+      speedTier:
+        $ref: '../components/common.yaml#/SpeedTier'
+      promoCode:
+        type: string
+        example: FIRST50
+      scheduledDate:
+        type: string
+        format: date
+        example: '2026-12-04'
+      timeSlot:
+        type: string
+        description: Not used for Express (as soon as possible).
+        example: 08:00-12:00
+      receiver:
+        type: object
+        required: [name, phone]
+        properties:
+          name:
+            type: string
+            example: Thabo M.
+          phone:
+            type: string
+            pattern: '^\+27\d{9}$'
+            example: '+27831234567'
+      acceptedItemRules:
+        type: boolean
+        const: true
+        description: Must be true (BR-03).
+
+  PriceBreakdown:
+    type: object
+    required: [deliveryFee, discount, addOnsTotal, total]
+    properties:
+      deliveryFee:
+        $ref: '../components/common.yaml#/Money'
+      discount:
+        $ref: '../components/common.yaml#/Money'
+      addOnsTotal:
+        $ref: '../components/common.yaml#/Money'
+      total:
+        $ref: '../components/common.yaml#/Money'
+
+  BookingCreated:
+    type: object
+    required: [id, reference, status, price, payment]
+    properties:
+      id:
+        type: string
+        format: uuid
+      reference:
+        type: string
+        pattern: '^MRW-\d{6}$'
+        example: MRW-000123
+      status:
+        $ref: '../components/common.yaml#/BookingStatus'
+      speedTier:
+        $ref: '../components/common.yaml#/SpeedTier'
+      vehicleType:
+        $ref: '../components/common.yaml#/VehicleType'
+      scheduledDate:
+        type: string
+        format: date
+      timeSlot:
+        type: string
+      price:
+        $ref: '#/components/PriceBreakdown'
+      payment:
+        type: object
+        required: [id, status, checkoutUrl]
+        properties:
+          id:
+            type: string
+            format: uuid
+          status:
+            type: string
+            enum: [PENDING, SUCCEEDED, FAILED]
+          checkoutUrl:
+            type: string
+            format: uri
+          expiresAt:
+            type: string
+            format: date-time
+
+  BookingSummary:
+    type: object
+    required: [id, reference, status, scheduledDate, total]
+    properties:
+      id:
+        type: string
+        format: uuid
+      reference:
+        type: string
+        example: MRW-000123
+      status:
+        $ref: '../components/common.yaml#/BookingStatus'
+      speedTier:
+        $ref: '../components/common.yaml#/SpeedTier'
+      scheduledDate:
+        type: string
+        format: date
+      dropoffAddress:
+        type: string
+      total:
+        $ref: '../components/common.yaml#/Money'
+
+  Booking:
+    type: object
+    required: [id, reference, status, speedTier, pickup, dropoff, timeline, price, allowedActions]
+    properties:
+      id:
+        type: string
+        format: uuid
+      reference:
+        type: string
+        example: MRW-000123
+      status:
+        $ref: '../components/common.yaml#/BookingStatus'
+      speedTier:
+        $ref: '../components/common.yaml#/SpeedTier'
+      scheduledDate:
+        type: string
+        format: date
+      pickup:
+        type: object
+        properties:
+          address:
+            type: string
+      dropoff:
+        type: object
+        properties:
+          address:
+            type: string
+      driver:
+        type: object
+        description: Present once a driver is assigned.
+        properties:
+          firstName:
+            type: string
+            example: Sipho
+          rating:
+            type: number
+            example: 4.8
+          vehicle:
+            type: object
+            properties:
+              type:
+                $ref: '../components/common.yaml#/VehicleType'
+              make:
+                type: string
+              model:
+                type: string
+              registration:
+                type: string
+                description: Partly hidden.
+      timeline:
+        type: array
+        items:
+          type: object
+          required: [status, at]
+          properties:
+            status:
+              $ref: '../components/common.yaml#/BookingStatus'
+            at:
+              type: string
+              format: date-time
+      price:
+        $ref: '#/components/PriceBreakdown'
+      allowedActions:
+        type: array
+        description: Buttons the app should show for the current status.
+        items:
+          type: string
+          enum: [CANCEL, VIEW_PIN, APPROVE_PRICE_CHANGE, CHOOSE_FAILED_OPTION, RATE, TIP, CLAIM, DOWNLOAD_RECEIPT]
+
+  CancellationFee:
+    type: object
+    required: [status, cancellable]
+    properties:
+      status:
+        $ref: '../components/common.yaml#/BookingStatus'
+      cancellable:
+        type: boolean
+      fee:
+        $ref: '../components/common.yaml#/Money'
+      refund:
+        $ref: '../components/common.yaml#/Money'
+      promoRestored:
+        type: boolean
+
+  CancelResult:
+    type: object
+    required: [bookingStatus, fee, refund]
+    properties:
+      bookingStatus:
+        $ref: '../components/common.yaml#/BookingStatus'
+      fee:
+        $ref: '../components/common.yaml#/Money'
+      refund:
+        type: object
+        required: [amount, currency, status]
+        properties:
+          amount:
+            type: string
+            example: '630.00'
+          currency:
+            type: string
+            enum: [ZAR]
+          status:
+            type: string
+            enum: [PROCESSING, PAID, NONE]
+      promoRestored:
+        type: boolean
+
+  RatingRequest:
+    type: object
+    required: [score]
+    properties:
+      score:
+        type: integer
+        minimum: 1
+        maximum: 5
+      reasons:
+        type: array
+        items:
+          type: string
+      comment:
+        type: string
+        maxLength: 500
+
+  TrackingView:
+    type: object
+    required: [reference, status]
+    properties:
+      reference:
+        type: string
+        example: MRW-000123
+      status:
+        $ref: '../components/common.yaml#/BookingStatus'
+      driverFirstName:
+        type: string
+        example: Sipho
+      driverLocation:
+        $ref: '../components/common.yaml#/GeoPoint'
+      estimatedArrival:
+        type: string
+        format: date-time
+
+  PaymentWebhookEvent:
+    type: object
+    required: [eventId, type, createdAt, data]
+    properties:
+      eventId:
+        type: string
+        example: evt_01JEXAMPLE7Q2
+      type:
+        type: string
+        enum: [payment.succeeded, payment.failed, refund.succeeded, refund.failed]
+      createdAt:
+        type: string
+        format: date-time
+      data:
+        type: object
+        required: [providerReference, merchantReference, amount]
+        properties:
+          providerReference:
+            type: string
+          merchantReference:
+            type: string
+            format: uuid
+            description: Morwalo payment or refund ID.
+          amount:
+            $ref: '../components/common.yaml#/Money'
